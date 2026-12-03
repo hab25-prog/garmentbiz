@@ -301,6 +301,7 @@ async function sendPreparedInvitation(
       role: prepared.invitation.role,
       token: prepared.rawToken,
     });
+    console.info("Employee invitation email accepted by SMTP provider", { context });
   } catch (error) {
     logEmployeeInvitationEmailFailure(error, context);
     return {

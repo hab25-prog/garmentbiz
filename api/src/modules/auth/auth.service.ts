@@ -4,7 +4,7 @@ import { Prisma } from "../../../generated/prisma/client.js";
 import type { UserLanguage } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import { ensureDefaultUnits } from "../units/units.service.js";
-import { logVerificationEmailFailure, verificationEmailDelivery } from "./email.service.js";
+import { logVerificationEmailAccepted, logVerificationEmailFailure, verificationEmailDelivery } from "./email.service.js";
 import {
   assertJwtConfiguration,
   createAccessToken,
@@ -140,6 +140,11 @@ export async function register(input: RegisterInput): Promise<RegistrationResult
         select: { id: true },
       });
       return { email: input.email.toLowerCase(), fullName: input.fullName };
+    }, {
+      // Registration provisions several related records; allow time for a
+      // connection under brief pool pressure while keeping the transaction bounded.
+      maxWait: 10_000,
+      timeout: 20_000,
     });
 
     // Delivery happens only after the account and hashed token have committed.
@@ -149,6 +154,7 @@ export async function register(input: RegisterInput): Promise<RegistrationResult
         fullName: registered.fullName,
         token: rawToken,
       });
+      logVerificationEmailAccepted(registered.email, "registration");
       return { emailSent: true };
     } catch (error) {
       logVerificationEmailFailure(error, "registration");
@@ -463,6 +469,7 @@ export async function resendVerification(email: string): Promise<void> {
   if (!delivery) return;
   try {
     await verificationEmailDelivery.send({ ...delivery, token: rawToken });
+    logVerificationEmailAccepted(delivery.email, "resend");
   } catch (error) {
     logVerificationEmailFailure(error, "resend");
   }

@@ -4,7 +4,7 @@ import argon2 from "argon2";
 import { prisma } from "../src/database/prisma.js";
 import { AuthError, getCurrentUser, login, register, resendVerification, VERIFICATION_TOKEN_DURATION_MS, verifyEmail } from "../src/modules/auth/auth.service.js";
 import { createOpaqueToken, hashToken, verifyAccessToken } from "../src/modules/auth/auth.security.js";
-import { assertVerificationRecipientAccepted, verificationEmailDelivery } from "../src/modules/auth/email.service.js";
+import { assertVerificationRecipientAccepted, logVerificationEmailAccepted, logVerificationEmailFailure, verificationEmailDelivery } from "../src/modules/auth/email.service.js";
 
 const TEST_JWT_SECRET = "test-only-jwt-secret-with-at-least-32-bytes";
 
@@ -37,6 +37,34 @@ test("verification SMTP recipient must be explicitly accepted", () => {
   assert.doesNotThrow(() => assertVerificationRecipientAccepted({ accepted: ["accepted@example.test"], rejected: [] }));
   assert.throws(() => assertVerificationRecipientAccepted({ accepted: [], rejected: ["rejected@example.test"] }), /SMTP did not accept the verification email recipient/);
   assert.throws(() => assertVerificationRecipientAccepted({ accepted: ["accepted@example.test"], rejected: ["another@example.test"] }), /SMTP did not accept the verification email recipient/);
+});
+
+test("verification mail logs acceptance and sanitized error details without private data", () => {
+  const entries: unknown[][] = [];
+  const originalLog = console.log;
+  const originalError = console.error;
+  console.log = (...args: unknown[]) => { entries.push(args); };
+  console.error = (...args: unknown[]) => { entries.push(args); };
+  try {
+    logVerificationEmailAccepted("accepted-recipient@example.test", "registration");
+    const failure = Object.assign(new Error("SMTP rejected sensitive@example.test token=secret-verification-token"), {
+      code: "EAUTH",
+      responseCode: 535,
+      command: "AUTH PLAIN",
+    });
+    logVerificationEmailFailure(failure, "resend");
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
+
+  const output = JSON.stringify(entries);
+  assert.match(output, /accepted by SMTP provider/);
+  assert.match(output, /accepted-recipient@example\.test/);
+  assert.match(output, /Verification email delivery failed/);
+  assert.match(output, /EAUTH/);
+  assert.match(output, /535/);
+  assert.doesNotMatch(output, /sensitive@example\.test|secret-verification-token/);
 });
 
 test("unknown, inactive and wrong-password logins share the same generic failure", async (t) => {
@@ -76,6 +104,7 @@ test("registration creates an unverified account and hashed verification token w
   const records: string[] = [];
   let storedHash = "";
   let deliveredToken = "";
+  let transactionOptions: { maxWait?: number; timeout?: number } | undefined;
   let expectedLanguage = "am";
   const restoreDelivery = stubMethod(verificationEmailDelivery, "send", (async ({ token }: { token: string }) => { deliveredToken = token; }) as never);
   const transaction = {
@@ -112,7 +141,13 @@ test("registration creates an unverified account and hashed verification token w
       return { id: "verification-1" };
     } },
   };
-  const restore = stubMethod(prisma, "$transaction", (async (callback: (tx: typeof transaction) => Promise<unknown>) => callback(transaction)) as never);
+  const restore = stubMethod(prisma, "$transaction", (async (
+    callback: (tx: typeof transaction) => Promise<unknown>,
+    options?: { maxWait?: number; timeout?: number },
+  ) => {
+    transactionOptions = options;
+    return callback(transaction);
+  }) as never);
   t.after(restore);
   t.after(restoreDelivery);
 
@@ -124,6 +159,7 @@ test("registration creates an unverified account and hashed verification token w
     language: "am",
   });
   assert.deepEqual(records, ["user", "business", "units", "membership", "verification-token"]);
+  assert.deepEqual(transactionOptions, { maxWait: 10_000, timeout: 20_000 });
   assert.deepEqual(result, { emailSent: true });
   assert.equal(storedHash, hashToken(deliveredToken));
   assert.equal(deliveredToken.length, 43);

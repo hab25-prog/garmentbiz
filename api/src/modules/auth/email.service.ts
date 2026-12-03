@@ -8,6 +8,24 @@ interface VerificationEmail {
 
 export type VerificationEmailFailureContext = "registration" | "resend";
 
+export function logVerificationEmailAccepted(email: string, context: VerificationEmailFailureContext): void {
+  console.log("Verification email accepted by SMTP provider", { email, context });
+}
+
+function safeVerificationFailureReason(message: unknown): string | undefined {
+  if (typeof message !== "string") return undefined;
+  const missingSetting = message.match(/^([A-Z_]+) must be configured$/)?.[1];
+  if (missingSetting && SMTP_ENVIRONMENT_NAMES.has(missingSetting)) return `${missingSetting} must be configured`;
+  const safeMessages = new Set([
+    "SMTP_PORT must be a valid port",
+    "SMTP_SECURE must be true or false",
+    "PUBLIC_FRONTEND_URL must use HTTP or HTTPS",
+    "PUBLIC_FRONTEND_URL must use HTTPS in production",
+    "SMTP did not accept the verification email recipient",
+  ]);
+  return safeMessages.has(message) ? message : undefined;
+}
+
 const SMTP_ENVIRONMENT_NAMES = new Set([
   "SMTP_HOST", "SMTP_PORT", "SMTP_SECURE", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "PUBLIC_FRONTEND_URL",
 ]);
@@ -43,14 +61,8 @@ export function logVerificationEmailFailure(
   const command = safeSmtpCommand(details.command);
   if (command) diagnostic.command = command;
 
-  if (typeof details.message === "string") {
-    const missingSetting = details.message.match(/^([A-Z_]+) must be configured$/)?.[1];
-    if (missingSetting && SMTP_ENVIRONMENT_NAMES.has(missingSetting)) {
-      diagnostic.missingSetting = missingSetting;
-    } else if (/^(SMTP_PORT|SMTP_SECURE|PUBLIC_FRONTEND_URL) (must be|is invalid|requires)/.test(details.message)) {
-      diagnostic.configuration = "invalid_value";
-    }
-  }
+  const safeReason = safeVerificationFailureReason(details.message);
+  diagnostic.reason = safeReason ?? "SMTP transport or provider rejected the request";
   console.error("Verification email delivery failed", diagnostic);
 }
 
@@ -111,6 +123,7 @@ export function logEmployeeInvitationEmailFailure(
   if (typeof details.responseCode === "number" && Number.isInteger(details.responseCode) && details.responseCode >= 400 && details.responseCode <= 599) diagnostic.responseCode = details.responseCode;
   const command = safeSmtpCommand(details.command);
   if (command) diagnostic.command = command;
+  diagnostic.reason = "SMTP transport or provider rejected the request";
   console.error("Employee invitation email delivery failed", diagnostic);
 }
 
