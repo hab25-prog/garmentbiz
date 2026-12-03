@@ -1,7 +1,6 @@
 import argon2 from "argon2";
 import { Prisma, type MembershipRole, type PrismaClient } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
-import { resendVerification } from "../auth/auth.service.js";
 import { hashToken } from "../auth/auth.security.js";
 import {
   assertRoleAssignment,
@@ -25,7 +24,6 @@ interface InvitationCandidate {
 
 export interface AcceptEmployeeInvitationDependencies {
   database?: PrismaClient;
-  sendVerification?: (email: string) => Promise<void>;
   hashPassword?: (password: string) => Promise<string>;
   verifyPassword?: (hash: string, password: string) => Promise<boolean>;
 }
@@ -53,7 +51,7 @@ async function acceptTransaction(
   tokenHash: string,
   passwordHashForNewUser: string | undefined,
   existingUser: { id: string; passwordHash: string } | null,
-): Promise<{ kind: "accepted"; emailNeedsVerification: boolean } | { kind: "expired" }> {
+): Promise<{ kind: "accepted" } | { kind: "expired" }> {
   for (let attempt = 0; attempt < MAX_TRANSACTION_ATTEMPTS; attempt += 1) {
     try {
       return await database.$transaction(async (tx) => {
@@ -130,7 +128,6 @@ async function acceptTransaction(
           select: { id: true },
         });
         let userId: string;
-        let emailNeedsVerification: boolean;
 
         if (existingUser) {
           if (!matchingUser || matchingUser.id !== existingUser.id) {
@@ -155,7 +152,19 @@ async function acceptTransaction(
             throw new EmployeeInvitationError("This account already has a membership in the invited business", 409);
           }
           userId = user.id;
-          emailNeedsVerification = user.emailVerifiedAt === null;
+          if (user.emailVerifiedAt === null) {
+            const verified = await tx.user.updateMany({
+              where: { id: user.id, emailVerifiedAt: null, isActive: true },
+              data: { emailVerifiedAt: now },
+            });
+            if (verified.count !== 1) {
+              throw new EmployeeInvitationError("The account changed while accepting this invitation. Please try again", 409);
+            }
+            await tx.emailVerificationToken.updateMany({
+              where: { userId: user.id, usedAt: null, revokedAt: null },
+              data: { revokedAt: now },
+            });
+          }
         } else {
           if (matchingUser) {
             throw new EmployeeInvitationError("An account for this email already exists. Accept the invitation using that account's password", 409);
@@ -166,12 +175,13 @@ async function acceptTransaction(
               fullName: employee.fullName,
               email: invitationEmail,
               passwordHash: passwordHashForNewUser,
-              emailVerifiedAt: null,
+              // The single-use invitation token was emailed to this exact address.
+              // Redeeming it proves mailbox access, so no second verification email is needed.
+              emailVerifiedAt: now,
             },
             select: { id: true },
           });
           userId = user.id;
-          emailNeedsVerification = true;
         }
 
         const membership = await tx.membership.create({
@@ -208,7 +218,7 @@ async function acceptTransaction(
         if (accepted.count !== 1) {
           throw new EmployeeInvitationError("The invitation changed concurrently. Please retry", 409);
         }
-        return { kind: "accepted", emailNeedsVerification };
+        return { kind: "accepted" };
       });
     } catch (error) {
       const code = prismaCode(error);
@@ -227,7 +237,7 @@ export async function acceptEmployeeInvitation(
   rawToken: string,
   password: string,
   dependencies: AcceptEmployeeInvitationDependencies = {},
-): Promise<{ accepted: true; emailNeedsVerification: boolean }> {
+): Promise<{ accepted: true; emailNeedsVerification: false }> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(rawToken)) throw invalidInvitation();
   const database = dependencies.database ?? prisma;
   const tokenHash = hashToken(rawToken);
@@ -263,14 +273,5 @@ export async function acceptEmployeeInvitation(
   if (result.kind === "expired") {
     throw new EmployeeInvitationError("This invitation has expired", 410);
   }
-  if (result.emailNeedsVerification) {
-    const sendVerification = dependencies.sendVerification ?? resendVerification;
-    try {
-      await sendVerification(candidate.email);
-    } catch {
-      // The invitation is already accepted. Do not turn a committed acceptance into a retry prompt.
-      console.warn("Employee invitation accepted; verification email request could not be completed");
-    }
-  }
-  return { accepted: true, emailNeedsVerification: result.emailNeedsVerification };
+  return { accepted: true, emailNeedsVerification: false };
 }

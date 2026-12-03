@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { ApiError } from "../../../lib/api-client";
 import AuthPageLayout from "../../auth/components/AuthPageLayout";
 import { acceptEmployeeInvitation } from "../api/employee-invitations.api";
-import { requestVerificationEmail } from "../../auth/api/auth.api";
 import { useLanguage, translateCurrent } from "../../../app/providers/LanguageProvider";
 import "./accept-invitation.css";
 
@@ -14,11 +13,6 @@ export default function AcceptInvitationPage() {
   const attempt = useRef(false);
   const [token] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("token"));
   const [password, setPassword] = useState("");
-  const [verificationEmail, setVerificationEmail] = useState("");
-  const [resending, setResending] = useState(false);
-  const [resendMessage, setResendMessage] = useState("");
-  const [resendError, setResendError] = useState("");
-  const [emailNeedsVerification, setEmailNeedsVerification] = useState(false);
   const [pageState, setPageState] = useState<PageState>(token ? "form" : "missing");
   const [error, setError] = useState("");
 
@@ -45,7 +39,9 @@ export default function AcceptInvitationPage() {
     try {
       const result = await acceptEmployeeInvitation({ token, password });
       setPassword("");
-      setEmailNeedsVerification(result.data.emailNeedsVerification);
+      if (result.data.emailNeedsVerification) {
+        throw new Error("Invitation acceptance did not confirm the email address");
+      }
       setPageState("accepted");
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : "Unable to accept this invitation right now");
@@ -61,28 +57,6 @@ export default function AcceptInvitationPage() {
     }
   }
 
-  async function handleResendVerification(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (resending) return;
-    const normalizedEmail = verificationEmail.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || normalizedEmail.length > 254) {
-      setResendError("Enter a valid email address.");
-      setResendMessage("");
-      return;
-    }
-    setResending(true);
-    setResendError("");
-    setResendMessage("");
-    try {
-      const result = await requestVerificationEmail(normalizedEmail);
-      setResendMessage(result.message);
-    } catch (cause) {
-      setResendError(cause instanceof ApiError ? cause.message : "We could not process the request right now. Please try again later.");
-    } finally {
-      setResending(false);
-    }
-  }
-
   const accepted = pageState === "accepted";
   const submitting = pageState === "submitting";
   const title = accepted
@@ -95,13 +69,11 @@ export default function AcceptInvitationPage() {
       ? t("Invitation link unavailable")
       : t("Accept employee invitation");
   const description = accepted
-    ? t(emailNeedsVerification
-      ? "Your invitation is accepted. This account still needs email verification before sign-in."
-      : "Your invitation is accepted and your email is already verified. You can sign in now.")
+    ? t("Your invitation is accepted and your email is verified. You can sign in now.")
     : pageState === "unavailable"
       ? t("The invitation may be expired, revoked, already used, or no longer match the employee profile.")
       : pageState === "uncertain"
-        ? t("We could not confirm the result. Check your email for verification instructions and try signing in. If the invitation was not accepted, reopen the original invitation email link.")
+        ? t("We could not confirm the result. Try signing in. If the invitation was not accepted, reopen the original invitation email link.")
         : t("Use your GarmentBiz account password, or choose a password if you are new.");
 
   return (
@@ -112,34 +84,7 @@ export default function AcceptInvitationPage() {
     >
       {accepted ? (
         <div className="auth-registration-confirmation">
-          <p role="status" aria-live="polite">{t(emailNeedsVerification
-            ? "Your invitation is accepted. This account still needs email verification before sign-in."
-            : "Your invitation is accepted and your email is already verified. You can sign in now.")}</p>
-          {emailNeedsVerification && <>
-          <p>{t("If you did not receive the verification email, request another one below.")}</p>
-          <form className="auth-form" onSubmit={handleResendVerification} noValidate>
-            <label className="auth-field" htmlFor="invitation-verification-email">
-              {t("Email address")}
-              <input
-                id="invitation-verification-email"
-                type="email"
-                autoComplete="email"
-                maxLength={254}
-                value={verificationEmail}
-                aria-invalid={Boolean(resendError)}
-                onChange={(event) => {
-                  setVerificationEmail(event.target.value);
-                  if (resendError) setResendError("");
-                }}
-              />
-            </label>
-            {resendError && <div className="auth-form-error" role="alert">{translateCurrent(t(resendError))}</div>}
-            {resendMessage && <p role="status" aria-live="polite">{translateCurrent(t(resendMessage))}</p>}
-            <button className="auth-submit-button" type="submit" disabled={resending}>
-              {resending ? t("Sending…") : t("Resend verification email")}
-            </button>
-          </form>
-          </>}
+          <p role="status" aria-live="polite">{t("Your invitation is accepted and your email is verified. You can sign in now.")}</p>
           <Link className="auth-registration-login-link" to="/login">{t("Continue to sign in")}</Link>
         </div>
       ) : pageState === "missing" ? (

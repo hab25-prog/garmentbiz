@@ -3,7 +3,7 @@ import { apiClient } from "../../../lib/api-client";
 export interface AcceptEmployeeInvitationResponse {
   success: true;
   message: string;
-  data: { accepted: true; emailNeedsVerification: boolean };
+  data: { accepted: true; emailNeedsVerification: false };
 }
 
 export function acceptEmployeeInvitation(input: {

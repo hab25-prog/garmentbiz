@@ -54,7 +54,7 @@ function makeHarness(options: {
     memberships: options.existingMembership ? [options.existingMembership] as Array<Record<string, unknown>> : [] as Array<Record<string, unknown>>,
     userCreateCount: 0,
     membershipCreateCount: 0,
-    verificationRequests: [] as string[],
+    verificationTokenRevocations: 0,
     updateQueries: [] as Array<Record<string, unknown>>,
   };
 
@@ -124,6 +124,14 @@ function makeHarness(options: {
         state.user = { id: `user-new-${state.userCreateCount}`, emailVerifiedAt: null, isActive: true, ...args.data };
         return state.user;
       },
+      updateMany: async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        if (!state.user || args.where.id !== state.user.id || (args.where.emailVerifiedAt === null && state.user.emailVerifiedAt !== null)) return { count: 0 };
+        Object.assign(state.user, args.data);
+        return { count: 1 };
+      },
+    },
+    emailVerificationToken: {
+      updateMany: async () => { state.verificationTokenRevocations += 1; return { count: 1 }; },
     },
   };
   let transactionTail = Promise.resolve();
@@ -150,7 +158,6 @@ function makeHarness(options: {
     database: database as unknown as PrismaClient,
     hashPassword: async (password: string) => `argon:${password}`,
     verifyPassword: async (stored: string, password: string) => stored === `argon:${password}`,
-    sendVerification: async (email: string) => { state.verificationRequests.push(email); },
   };
   return { state, dependencies };
 }
@@ -159,19 +166,18 @@ async function expectInvitationError(promise: Promise<unknown>, status: number) 
   await assert.rejects(promise, (error: unknown) => error instanceof EmployeeInvitationError && error.status === status);
 }
 
-test("new invitee creates an unverified user and assigned business membership without a session", async () => {
+test("accepting an emailed invitation verifies a new account and creates its assigned membership without a session", async () => {
   const { state, dependencies } = makeHarness();
   const result = await acceptEmployeeInvitation(token, "a-strong-password-123", dependencies);
-  assert.deepEqual(result, { accepted: true, emailNeedsVerification: true });
+  assert.deepEqual(result, { accepted: true, emailNeedsVerification: false });
   assert.equal(state.userCreateCount, 1);
   assert.equal(state.membershipCreateCount, 1);
   assert.equal(state.user?.email, candidate.email);
-  assert.equal(state.user?.emailVerifiedAt, null);
+  assert.ok(state.user?.emailVerifiedAt instanceof Date);
   assert.equal(state.employee.userId, state.user?.id);
   assert.equal(state.employee.employeeCode, "EMP-0001");
   assert.equal(state.invitation.status, "ACCEPTED");
   assert.equal(state.invitation.acceptedByMembershipId, "employee-membership-1");
-  assert.equal(state.verificationRequests[0], candidate.email);
   assert.equal("accessToken" in result, false);
   assert.equal("refreshToken" in result, false);
 });
@@ -190,7 +196,7 @@ test("existing verified account keeps its password and verification state", asyn
   assert.equal(state.userCreateCount, 0);
   assert.equal(state.user?.passwordHash, existingUser.passwordHash);
   assert.equal(state.user?.emailVerifiedAt, existingUser.emailVerifiedAt);
-  assert.equal(state.verificationRequests.length, 0);
+  assert.equal(state.verificationTokenRevocations, 0);
   assert.equal(state.memberships[0]?.role, candidate.role);
   assert.equal(state.employee.employeeCode, "EMP-0001");
 });
@@ -207,7 +213,7 @@ test("existing account password mismatch does not create membership or link the 
   assert.equal(state.invitation.status, "PENDING");
 });
 
-test("existing unverified account keeps its password and receives verification instructions", async () => {
+test("accepting an emailed invitation verifies an existing unverified account without changing its password", async () => {
   const existingUser = {
     id: "existing-user",
     email: candidate.email,
@@ -217,10 +223,11 @@ test("existing unverified account keeps its password and receives verification i
   };
   const { state, dependencies } = makeHarness({ existingUser });
   const result = await acceptEmployeeInvitation(token, "existing-password-123", dependencies);
-  assert.deepEqual(result, { accepted: true, emailNeedsVerification: true });
+  assert.deepEqual(result, { accepted: true, emailNeedsVerification: false });
   assert.equal(state.userCreateCount, 0);
   assert.equal(state.user?.passwordHash, existingUser.passwordHash);
-  assert.deepEqual(state.verificationRequests, [candidate.email]);
+  assert.ok(state.user?.emailVerifiedAt instanceof Date);
+  assert.equal(state.verificationTokenRevocations, 1);
 });
 
 test("expired invitations are marked EXPIRED at or after expiresAt", async () => {

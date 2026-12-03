@@ -147,7 +147,7 @@ export async function acceptEmployeeInvitationController(req: Request, res: Resp
     const result = await acceptEmployeeInvitation(body.token, body.password);
     return res.status(200).json({
       success: true,
-      message: "Invitation accepted. Email verification is required before signing in when this account is not already verified.",
+      message: "Invitation accepted. The invitation email confirmed this address; the employee can now sign in.",
       data: result,
     });
   } catch (error) {

@@ -212,6 +212,8 @@ const amharic: Record<string, string> = {
   "Invitation result is not confirmed": "የግብዣው ውጤት አልተረጋገጠም",
   "The invitation may be expired, revoked, already used, or no longer match the employee profile.": "ግብዣው ጊዜው ያለፈ፣ የተሰረዘ፣ አስቀድሞ የተጠቀመ ወይም ከሰራተኛው መገለጫ ጋር የማይዛመድ ሊሆን ይችላል።",
   "We could not confirm the result. Check your email for verification instructions and try signing in. If the invitation was not accepted, reopen the original invitation email link.": "ውጤቱን ማረጋገጥ አልተቻለም። የማረጋገጫ መመሪያ በኢሜይልዎ መጥቶ እንደሆነ ይመልከቱና ለመግባት ይሞክሩ። ግብዣው ካልተቀበለ የመጀመሪያውን የግብዣ ኢሜይል አገናኝ እንደገና ይክፈቱ።",
+  "We could not confirm the result. Try signing in. If the invitation was not accepted, reopen the original invitation email link.": "ውጤቱን ማረጋገጥ አልተቻለም። ለመግባት ይሞክሩ። ግብዣው ካልተቀበለ የመጀመሪያውን የግብዣ ኢሜይል አገናኝ እንደገና ይክፈቱ።",
+  "Your invitation is accepted and your email is verified. You can sign in now.": "ግብዣዎ ተቀብሏል፤ ኢሜይልዎም ተረጋግጧል። አሁን መግባት ይችላሉ።",
   "Unable to accept this invitation right now": "አሁን ግብዣውን መቀበል አልተቻለም።",
   "Your invitation is accepted. Sign in with this account. If the account is new or unverified, verify its email before signing in.": "ግብዣዎ ተቀብሏል። በዚህ መለያ ይግቡ። መለያው አዲስ ወይም ያልተረጋገጠ ከሆነ ከመግባትዎ በፊት ኢሜይሉን ያረጋግጡ።",
   "Verification instructions may be sent for new or unverified accounts. Email delivery is not guaranteed.": "ለአዲስ ወይም ላልተረጋገጡ መለያዎች የማረጋገጫ መመሪያ ሊላክ ይችላል። ኢሜይሉ መድረሱ ዋስትና የለውም።",
