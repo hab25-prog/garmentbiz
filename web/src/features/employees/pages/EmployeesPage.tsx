@@ -1,22 +1,34 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Plus, RefreshCw, Search, UserRound } from "lucide-react";
 import EmployeeForm from "../components/EmployeeForm";
 import EmployeesTable from "../components/EmployeesTable";
-import { useCreateEmployee, useEmployees } from "../hooks/useEmployees";
-import type { CreateEmployeeInput } from "../types/employee.types";
+import { useCreateEmployee, useCreateEmployeeInvitation, useEmployees } from "../hooks/useEmployees";
+import type { CreateEmployeeInput, Employee } from "../types/employee.types";
 import "./Employees.css";
 import { useLanguage } from "../../../app/providers/LanguageProvider";
+import { useAuth } from "../../auth/context/AuthProvider";
+import { useToast } from "../../../app/providers/toast-context";
+import type { EmployeeInvitationRole } from "../api/employee-invitations.api";
 
 export default function EmployeesPage() {
   const { t } = useLanguage();
+  const { membership } = useAuth();
+  const toast = useToast();
+  const canManageEmployees = membership?.role === "OWNER" || membership?.role === "ADMIN";
+  const assignableRoles: EmployeeInvitationRole[] = membership?.role === "OWNER"
+    ? ["ADMIN", "MANAGER", "ACCOUNTANT", "INVENTORY_MANAGER", "PRODUCTION_MANAGER", "EMPLOYEE"]
+    : ["MANAGER", "ACCOUNTANT", "INVENTORY_MANAGER", "PRODUCTION_MANAGER", "EMPLOYEE"];
   const [showForm, setShowForm] = useState(false);
+  const [employeeToInvite, setEmployeeToInvite] = useState<Employee | null>(null);
+  const [invitationRole, setInvitationRole] = useState<EmployeeInvitationRole>("EMPLOYEE");
   const [search, setSearch] = useState("");
   const employeesQuery = useEmployees();
   const createEmployee = useCreateEmployee();
+  const createInvitation = useCreateEmployeeInvitation();
   const employees = employeesQuery.data ?? [];
 
   const filteredEmployees = employees.filter((employee) =>
-    `${employee.fullName} ${employee.employeeCode ?? ""} ${employee.phone ?? ""} ${employee.jobTitle ?? ""}`
+    `${employee.fullName} ${employee.employeeCode ?? ""} ${employee.email ?? ""} ${employee.phone ?? ""} ${employee.jobTitle ?? ""}`
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );
@@ -32,6 +44,19 @@ export default function EmployeesPage() {
     createEmployee.mutate(input, { onSuccess: () => setShowForm(false) });
   }
 
+  async function handleInvite(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!employeeToInvite || !assignableRoles.includes(invitationRole)) return;
+    try {
+      const result = await createInvitation.mutateAsync({ employeeId: employeeToInvite.id, role: invitationRole });
+      if (result.data.smtpAccepted && result.data.smtpAcceptedAtPersisted) toast.success(result.message);
+      else toast.info(result.message);
+      setEmployeeToInvite(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to send employee invitation.");
+    }
+  }
+
   return (
     <div className="employees-page">
       <div className="employees-heading">
@@ -40,14 +65,14 @@ export default function EmployeesPage() {
           <h1>{t("Employees")}</h1>
           <p>{t("Manage employee profiles and contact information.")}</p>
         </div>
-        <button
+        {canManageEmployees && <button
           className="primary-button"
           onClick={() => {
             createEmployee.reset();
             setShowForm((current) => !current);
           }}>
           <Plus size={18} /> {t("Add employee")}
-        </button>
+        </button>}
       </div>
 
       {createEmployee.isSuccess && !showForm && (
@@ -64,6 +89,28 @@ export default function EmployeesPage() {
           onCancel={() => setShowForm(false)}
           onSubmit={handleCreateEmployee}
         />
+      )}
+
+      {employeeToInvite && (
+        <form className="employee-invitation-panel" onSubmit={handleInvite} aria-label={t("Invite employee") }>
+          <div>
+            <h2>{t("Invite employee")}</h2>
+            <p>{t("Invitation will be sent to {email}", { email: employeeToInvite.email ?? "" })}</p>
+          </div>
+          <label>
+            {t("Assigned role")}
+            <select value={invitationRole} onChange={(event) => setInvitationRole(event.target.value as EmployeeInvitationRole)} required>
+              {assignableRoles.map((role) => <option key={role} value={role}>{t(role)}</option>)}
+            </select>
+          </label>
+          {createInvitation.isError && <p className="employee-error" role="alert">{t(createInvitation.error.message)}</p>}
+          <div className="employee-form-actions">
+            <button type="button" className="employee-secondary-button" onClick={() => setEmployeeToInvite(null)} disabled={createInvitation.isPending}>{t("Cancel")}</button>
+            <button type="submit" className="primary-button" disabled={createInvitation.isPending || !employeeToInvite.email}>
+              {t(createInvitation.isPending ? "Sending invitation…" : "Send invitation")}
+            </button>
+          </div>
+        </form>
       )}
 
       <section className="employee-directory" aria-label={t("Employee list")}>
@@ -94,7 +141,12 @@ export default function EmployeesPage() {
           </div>
         </div>
 
-        <EmployeesTable employees={filteredEmployees} isLoading={employeesQuery.isLoading} />
+          <EmployeesTable
+            employees={filteredEmployees}
+            isLoading={employeesQuery.isLoading}
+            canManage={canManageEmployees}
+            onInvite={(employee) => { createInvitation.reset(); setInvitationRole("EMPLOYEE"); setEmployeeToInvite(employee); }}
+          />
         {!employeesQuery.isLoading && employees.length > 0 && (
           <div className="employee-results-count">{t("Showing")} {filteredEmployees.length} {t("of")} {employees.length} {t("employees")}</div>
         )}

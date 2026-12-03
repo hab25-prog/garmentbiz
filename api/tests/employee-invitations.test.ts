@@ -214,6 +214,7 @@ test("creation scopes employee lookup, stores only the token hash, and expires e
   assert.equal(stored.inviterUserId, actor.userId);
   assert.equal((stored.expiresAt as Date).getTime() - (stored.createdAt as Date).getTime(), EMPLOYEE_INVITATION_DURATION_MS);
   assert.equal(stored.tokenHash, hashToken(state.deliveries[0]!.token));
+  assert.equal(state.deliveries[0]!.email, "staff@example.test");
   assert.equal(JSON.stringify(result).includes(state.deliveries[0]!.token), false);
   assert.equal(JSON.stringify(result).includes(String(stored.tokenHash)), false);
   assert.equal(result.invitation.smtpAcceptedAt instanceof Date, true);

@@ -1,11 +1,13 @@
 import { LocalizedText, translateCurrent } from "../../../app/providers/LanguageProvider";
-import { BriefcaseBusiness, CalendarDays, Phone, Users } from "lucide-react";
+import { BriefcaseBusiness, CalendarDays, Mail, Phone, Users } from "lucide-react";
 import type { Employee } from "../types/employee.types";
 import { formatAppDate } from "../../../app/utils/format-app-date";
 
 interface EmployeesTableProps {
   employees: Employee[];
   isLoading: boolean;
+  canManage: boolean;
+  onInvite: (employee: Employee) => void;
 }
 
 function formatHireDate(value: string | null): string {
@@ -22,26 +24,28 @@ function formatMonthlySalary(value: string): string {
   return `ETB ${amount.toLocaleString("en-ET", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export default function EmployeesTable({ employees, isLoading }: EmployeesTableProps) {
+export default function EmployeesTable({ employees, isLoading, canManage, onInvite }: EmployeesTableProps) {
   return (
     <div className="employee-table-container">
       <table className="employee-table">
         <thead>
           <tr>
             <th><LocalizedText text={"Employee"} /></th>
+            {canManage && <th><LocalizedText text={"Email address"} /></th>}
             <th><LocalizedText text={"Phone"} /></th>
             <th><LocalizedText text={"Position"} /></th>
             <th><LocalizedText text={"Hire date"} /></th>
-            <th><LocalizedText text={"Monthly salary "} /><span className="employee-readonly-label"><LocalizedText text={"READ ONLY"} /></span></th>
+            {canManage && <th><LocalizedText text={"Monthly salary "} /><span className="employee-readonly-label"><LocalizedText text={"READ ONLY"} /></span></th>}
             <th><LocalizedText text={"Status"} /></th>
+            {canManage && <th><LocalizedText text={"Actions"} /></th>}
           </tr>
         </thead>
         <tbody>
           {isLoading ? (
-            <tr><td colSpan={6} className="employee-table-message" role="status"><LocalizedText text={"Loading employees..."} /></td></tr>
+            <tr><td colSpan={canManage ? 8 : 5} className="employee-table-message" role="status"><LocalizedText text={"Loading employees..."} /></td></tr>
           ) : employees.length === 0 ? (
             <tr>
-              <td colSpan={6} className="employee-table-message">
+              <td colSpan={canManage ? 8 : 5} className="employee-table-message">
                 <div className="employee-empty-icon"><Users size={21} /></div>
                 <strong><LocalizedText text={"No employees found"} /></strong>
                 <span><LocalizedText text={"Try a different search or register an employee."} /></span>
@@ -58,15 +62,17 @@ export default function EmployeesTable({ employees, isLoading }: EmployeesTableP
                   </div>
                 </div>
               </td>
+              {canManage && <td>{employee.email ? <span className="employee-contact"><Mail size={14} />{employee.email}</span> : <span className="employee-muted">—</span>}</td>}
               <td>{employee.phone ? <span className="employee-contact"><Phone size={14} />{employee.phone}</span> : <span className="employee-muted">—</span>}</td>
               <td>{employee.jobTitle ? <span className="employee-contact"><BriefcaseBusiness size={14} />{employee.jobTitle}</span> : <span className="employee-muted">—</span>}</td>
               <td>{employee.hireDate ? <span className="employee-contact"><CalendarDays size={14} />{formatHireDate(employee.hireDate)}</span> : <span className="employee-muted">—</span>}</td>
-              <td><span className="employee-salary-readonly">{formatMonthlySalary(employee.monthlySalary)}</span></td>
+              {canManage && <td><span className="employee-salary-readonly">{formatMonthlySalary(employee.monthlySalary ?? "")}</span></td>}
               <td>
                 <span className={`employee-status ${employee.isActive ? "active" : "inactive"}`}>
                   <span />{translateCurrent(employee.isActive ? "Active" : "Inactive")}
                 </span>
               </td>
+              {canManage && <td><button className="employee-invite-button" type="button" disabled={!employee.email || !employee.isActive || Boolean(employee.userId)} onClick={() => onInvite(employee)} title={!employee.email ? translateCurrent("Add an email address before inviting this employee.") : undefined}><Mail size={14} /> <LocalizedText text={"Invite"} /></button></td>}
             </tr>
           ))}
         </tbody>

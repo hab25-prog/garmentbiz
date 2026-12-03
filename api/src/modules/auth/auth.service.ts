@@ -75,6 +75,12 @@ const dummyPasswordHash = argon2.hash(randomBytes(32).toString("base64url"), {
   type: argon2.argon2id,
 });
 
+/** Temporary local diagnostics; never log credentials or authentication tokens. */
+function logLocalLoginDebug(email: string, stage: string, details: Record<string, string | boolean | number>): void {
+  if (process.env.NODE_ENV === "production") return;
+  console.log("[auth-debug] login", { email, stage, ...details });
+}
+
 async function createRefreshToken(
   client: typeof prisma | Prisma.TransactionClient,
   membershipId: string,
@@ -173,14 +179,22 @@ export async function register(input: RegisterInput): Promise<RegistrationResult
 
 export async function login(input: LoginInput): Promise<AuthTokens> {
   assertJwtConfiguration();
+  const email = input.email.toLowerCase();
+  logLocalLoginDebug(email, "started", { businessIdProvided: Boolean(input.businessId) });
   const user = await prisma.user.findUnique({
-    where: { email: input.email.toLowerCase() },
+    where: { email },
     include: {
       memberships: {
         where: { isActive: true, business: { isActive: true } },
         select: { id: true, businessId: true },
       },
     },
+  });
+  logLocalLoginDebug(email, "account_lookup", {
+    userFound: Boolean(user),
+    userActive: user?.isActive ?? false,
+    emailVerified: Boolean(user?.emailVerifiedAt),
+    activeMembershipCount: user?.memberships.length ?? 0,
   });
 
   let passwordIsValid = false;
@@ -193,10 +207,19 @@ export async function login(input: LoginInput): Promise<AuthTokens> {
   } else {
     await argon2.verify(await dummyPasswordHash, input.password).catch(() => false);
   }
+  logLocalLoginDebug(email, "credentials_checked", {
+    userFound: Boolean(user),
+    userActive: user?.isActive ?? false,
+    passwordMatched: passwordIsValid,
+  });
   if (!user || !user.isActive || !passwordIsValid) {
+    logLocalLoginDebug(email, "rejected", {
+      reason: !user ? "user_not_found" : !user.isActive ? "user_inactive" : "password_mismatch",
+    });
     throw new AuthError("INVALID_CREDENTIALS", "Invalid email or password");
   }
   if (!user.emailVerifiedAt) {
+    logLocalLoginDebug(email, "rejected", { reason: "email_not_verified" });
     throw new AuthError("EMAIL_NOT_VERIFIED", "Please verify your email before signing in.");
   }
 
@@ -204,24 +227,30 @@ export async function login(input: LoginInput): Promise<AuthTokens> {
   if (input.businessId) {
     membership = user.memberships.find((item) => item.businessId === input.businessId);
     if (!membership) {
+      logLocalLoginDebug(email, "rejected", { reason: "business_membership_not_found" });
       throw new AuthError("INVALID_CREDENTIALS", "Invalid email or password");
     }
   } else if (user.memberships.length === 1) {
     membership = user.memberships[0];
   } else if (user.memberships.length > 1) {
+    logLocalLoginDebug(email, "rejected", { reason: "business_selection_required" });
     throw new AuthError("BUSINESS_SELECTION_REQUIRED", "Select a business membership to continue");
   } else {
+    logLocalLoginDebug(email, "rejected", { reason: "no_active_business_membership" });
     throw new AuthError("INVALID_CREDENTIALS", "Invalid email or password");
   }
   if (!membership) {
+    logLocalLoginDebug(email, "rejected", { reason: "membership_not_selected" });
     throw new AuthError("INVALID_CREDENTIALS", "Invalid email or password");
   }
 
   const refresh = await createRefreshToken(prisma, membership.id);
-  return issueAuthTokens(
+  const tokens = await issueAuthTokens(
     { userId: user.id, membershipId: membership.id, businessId: membership.businessId },
     refresh,
   );
+  logLocalLoginDebug(email, "succeeded", { businessMembershipSelected: true });
+  return tokens;
 }
 
 async function revokeUserRefreshTokens(userId: string): Promise<void> {

@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { employeesApi } from "../api/employees.api";
 import type { CreateEmployeeInput } from "../types/employee.types";
+import { createEmployeeInvitation } from "../api/employee-invitations.api";
+import type { EmployeeInvitationRole } from "../api/employee-invitations.api";
 
 export const employeeKeys = {
   all: ["employees"] as const,
@@ -18,6 +20,17 @@ export function useCreateEmployee() {
 
   return useMutation({
     mutationFn: (input: CreateEmployeeInput) => employeesApi.create(input),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: employeeKeys.all });
+    },
+  });
+}
+
+export function useCreateEmployeeInvitation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { employeeId: string; role: EmployeeInvitationRole }) =>
+      createEmployeeInvitation(input.employeeId, input.role),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: employeeKeys.all });
     },
