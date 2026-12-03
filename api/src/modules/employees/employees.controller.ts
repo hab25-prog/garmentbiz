@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { assertRequestedBusiness } from "../../middleware/auth.middleware.js";
-import { createEmployee, getEmployees, updateEmployee } from "./employees.service.js";
+import { createEmployee, deactivateEmployee, getEmployees, updateEmployee } from "./employees.service.js";
 import { isValidInvitationEmail } from "./employee-invitations.service.js";
 import {
   createEmployeeInvitation,
@@ -144,11 +144,11 @@ export async function acceptEmployeeInvitationController(req: Request, res: Resp
   }
 
   try {
-    await acceptEmployeeInvitation(body.token, body.password);
+    const result = await acceptEmployeeInvitation(body.token, body.password);
     return res.status(200).json({
       success: true,
       message: "Invitation accepted. Email verification is required before signing in when this account is not already verified.",
-      data: { accepted: true },
+      data: result,
     });
   } catch (error) {
     if (error instanceof EmployeeInvitationError) {
@@ -322,6 +322,9 @@ export async function updateEmployeeController(req: Request, res: Response) {
     if (Object.hasOwn(body, "role")) {
       return res.status(400).json({ success: false, message: "Employee access roles are managed through invitations and memberships" });
     }
+    if (body.isActive === false) {
+      return res.status(400).json({ success: false, message: "Use the owner-only employee deactivation action" });
+    }
     const update: Parameters<typeof updateEmployee>[2] = {};
     if (body.fullName !== undefined) {
       if (typeof body.fullName !== "string" || !body.fullName.trim()) return res.status(400).json({ success: false, message: "Employee name cannot be empty" });
@@ -372,5 +375,37 @@ export async function updateEmployeeController(req: Request, res: Response) {
     ].includes(error.message)) return res.status(409).json({ success: false, message: error.message });
     console.error("Update employee error:", error);
     return res.status(500).json({ success: false, message: "Failed to update employee" });
+  }
+}
+
+export async function deactivateEmployeeController(req: Request, res: Response) {
+  const businessId = assertRequestedBusiness(req, res, req.body?.businessId);
+  if (!businessId) return;
+  const employeeId = req.params.employeeId;
+  if (typeof employeeId !== "string" || !employeeId.trim()) {
+    return res.status(400).json({ success: false, message: "Employee ID is required" });
+  }
+  if (req.body !== undefined && (typeof req.body !== "object" || req.body === null || Array.isArray(req.body) || Object.keys(req.body).length !== 0)) {
+    return res.status(400).json({ success: false, message: "Deactivation does not accept request fields" });
+  }
+  const principal = req.businessPrincipal;
+  if (!principal) return res.status(401).json({ success: false, message: "Authentication required" });
+  try {
+    const employee = await deactivateEmployee(businessId, employeeId.trim(), {
+      businessId: principal.businessId,
+      membershipId: principal.membershipId,
+      userId: principal.userId,
+    });
+    return res.status(200).json({
+      success: true,
+      message: "Employee deactivated from this business. Their account and historical records were preserved.",
+      data: employee,
+    });
+  } catch (error) {
+    if (error instanceof EmployeeInvitationError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    console.error("Employee deactivation failed");
+    return res.status(500).json({ success: false, message: "Unable to deactivate this employee" });
   }
 }

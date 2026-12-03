@@ -18,6 +18,7 @@ export default function AcceptInvitationPage() {
   const [resending, setResending] = useState(false);
   const [resendMessage, setResendMessage] = useState("");
   const [resendError, setResendError] = useState("");
+  const [emailNeedsVerification, setEmailNeedsVerification] = useState(false);
   const [pageState, setPageState] = useState<PageState>(token ? "form" : "missing");
   const [error, setError] = useState("");
 
@@ -42,8 +43,9 @@ export default function AcceptInvitationPage() {
     setError("");
     setPageState("submitting");
     try {
-      await acceptEmployeeInvitation({ token, password });
+      const result = await acceptEmployeeInvitation({ token, password });
       setPassword("");
+      setEmailNeedsVerification(result.data.emailNeedsVerification);
       setPageState("accepted");
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : "Unable to accept this invitation right now");
@@ -93,7 +95,9 @@ export default function AcceptInvitationPage() {
       ? t("Invitation link unavailable")
       : t("Accept employee invitation");
   const description = accepted
-    ? t("Your invitation is accepted. Sign in with this account. If the account is new or unverified, verify its email before signing in.")
+    ? t(emailNeedsVerification
+      ? "Your invitation is accepted. This account still needs email verification before sign-in."
+      : "Your invitation is accepted and your email is already verified. You can sign in now.")
     : pageState === "unavailable"
       ? t("The invitation may be expired, revoked, already used, or no longer match the employee profile.")
       : pageState === "uncertain"
@@ -108,7 +112,11 @@ export default function AcceptInvitationPage() {
     >
       {accepted ? (
         <div className="auth-registration-confirmation">
-          <p role="status" aria-live="polite">{t("Verification instructions may be sent for new or unverified accounts. Email delivery is not guaranteed.")}</p>
+          <p role="status" aria-live="polite">{t(emailNeedsVerification
+            ? "Your invitation is accepted. This account still needs email verification before sign-in."
+            : "Your invitation is accepted and your email is already verified. You can sign in now.")}</p>
+          {emailNeedsVerification && <>
+          <p>{t("If you did not receive the verification email, request another one below.")}</p>
           <form className="auth-form" onSubmit={handleResendVerification} noValidate>
             <label className="auth-field" htmlFor="invitation-verification-email">
               {t("Email address")}
@@ -131,6 +139,7 @@ export default function AcceptInvitationPage() {
               {resending ? t("Sending…") : t("Resend verification email")}
             </button>
           </form>
+          </>}
           <Link className="auth-registration-login-link" to="/login">{t("Continue to sign in")}</Link>
         </div>
       ) : pageState === "missing" ? (

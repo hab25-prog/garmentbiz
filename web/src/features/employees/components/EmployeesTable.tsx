@@ -7,7 +7,11 @@ interface EmployeesTableProps {
   employees: Employee[];
   isLoading: boolean;
   canManage: boolean;
+  canDeactivate: boolean;
+  currentUserId?: string;
+  deactivatingEmployeeId?: string | null;
   onInvite: (employee: Employee) => void;
+  onDeactivate: (employee: Employee) => void;
 }
 
 function formatHireDate(value: string | null): string {
@@ -24,7 +28,7 @@ function formatMonthlySalary(value: string): string {
   return `ETB ${amount.toLocaleString("en-ET", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export default function EmployeesTable({ employees, isLoading, canManage, onInvite }: EmployeesTableProps) {
+export default function EmployeesTable({ employees, isLoading, canManage, canDeactivate, currentUserId, deactivatingEmployeeId, onInvite, onDeactivate }: EmployeesTableProps) {
   return (
     <div className="employee-table-container">
       <table className="employee-table">
@@ -37,15 +41,15 @@ export default function EmployeesTable({ employees, isLoading, canManage, onInvi
             <th><LocalizedText text={"Hire date"} /></th>
             {canManage && <th><LocalizedText text={"Monthly salary "} /><span className="employee-readonly-label"><LocalizedText text={"READ ONLY"} /></span></th>}
             <th><LocalizedText text={"Status"} /></th>
-            {canManage && <th><LocalizedText text={"Actions"} /></th>}
+            {(canManage || canDeactivate) && <th><LocalizedText text={"Actions"} /></th>}
           </tr>
         </thead>
         <tbody>
           {isLoading ? (
-            <tr><td colSpan={canManage ? 8 : 5} className="employee-table-message" role="status"><LocalizedText text={"Loading employees..."} /></td></tr>
+            <tr><td colSpan={canManage || canDeactivate ? 8 : 5} className="employee-table-message" role="status"><LocalizedText text={"Loading employees..."} /></td></tr>
           ) : employees.length === 0 ? (
             <tr>
-              <td colSpan={canManage ? 8 : 5} className="employee-table-message">
+              <td colSpan={canManage || canDeactivate ? 8 : 5} className="employee-table-message">
                 <div className="employee-empty-icon"><Users size={21} /></div>
                 <strong><LocalizedText text={"No employees found"} /></strong>
                 <span><LocalizedText text={"Try a different search or register an employee."} /></span>
@@ -72,7 +76,16 @@ export default function EmployeesTable({ employees, isLoading, canManage, onInvi
                   <span />{translateCurrent(employee.isActive ? "Active" : "Inactive")}
                 </span>
               </td>
-              {canManage && <td><button className="employee-invite-button" type="button" disabled={!employee.email || !employee.isActive || Boolean(employee.userId)} onClick={() => onInvite(employee)} title={!employee.email ? translateCurrent("Add an email address before inviting this employee.") : undefined}><Mail size={14} /> <LocalizedText text={"Invite"} /></button></td>}
+              {(canManage || canDeactivate) && <td className="employee-actions-cell">
+                {canManage && <button className="employee-invite-button" type="button" disabled={!employee.email || !employee.isActive || Boolean(employee.userId)} onClick={() => onInvite(employee)} title={!employee.email ? translateCurrent("Add an email address before inviting this employee.") : undefined}><Mail size={14} /> <LocalizedText text={"Invite"} /></button>}
+                {canDeactivate && employee.isActive && <button
+                  className="employee-deactivate-button"
+                  type="button"
+                  disabled={deactivatingEmployeeId === employee.id || employee.userId === currentUserId}
+                  onClick={() => onDeactivate(employee)}
+                  title={employee.userId === currentUserId ? translateCurrent("You cannot deactivate your own employee profile") : undefined}
+                >{deactivatingEmployeeId === employee.id ? <LocalizedText text={"Deactivating…"} /> : <LocalizedText text={"Deactivate"} />}</button>}
+              </td>}
             </tr>
           ))}
         </tbody>

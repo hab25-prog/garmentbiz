@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Plus, RefreshCw, Search, UserRound } from "lucide-react";
 import EmployeeForm from "../components/EmployeeForm";
 import EmployeesTable from "../components/EmployeesTable";
-import { useCreateEmployee, useCreateEmployeeInvitation, useEmployees } from "../hooks/useEmployees";
+import { useCreateEmployee, useCreateEmployeeInvitation, useDeactivateEmployee, useEmployees } from "../hooks/useEmployees";
 import type { CreateEmployeeInput, Employee } from "../types/employee.types";
 import "./Employees.css";
 import { useLanguage } from "../../../app/providers/LanguageProvider";
@@ -12,7 +12,7 @@ import { getAssignableEmployeeInvitationRoles, type EmployeeInvitationRole } fro
 
 export default function EmployeesPage() {
   const { t } = useLanguage();
-  const { membership } = useAuth();
+  const { membership, user } = useAuth();
   const toast = useToast();
   const canManageEmployees = membership?.role === "OWNER" || membership?.role === "ADMIN";
   const assignableRoles = getAssignableEmployeeInvitationRoles(membership?.role);
@@ -23,6 +23,7 @@ export default function EmployeesPage() {
   const employeesQuery = useEmployees();
   const createEmployee = useCreateEmployee();
   const createInvitation = useCreateEmployeeInvitation();
+  const deactivate = useDeactivateEmployee();
   const employees = employeesQuery.data ?? [];
 
   const filteredEmployees = employees.filter((employee) =>
@@ -58,6 +59,17 @@ export default function EmployeesPage() {
       setEmployeeToInvite(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to send employee invitation.");
+    }
+  }
+
+  async function handleDeactivate(employee: Employee) {
+    const confirmed = window.confirm(t("Deactivate {name} from this business? Their business access and active sessions will be revoked, pending invitations will be cancelled, and historical records and their GarmentBiz account will be preserved.", { name: employee.fullName }));
+    if (!confirmed || deactivate.isPending) return;
+    try {
+      await deactivate.mutateAsync(employee.id);
+      toast.success(t("Employee deactivated. Business access was removed and historical records were preserved."));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("Unable to deactivate this employee."));
     }
   }
 
@@ -152,7 +164,11 @@ export default function EmployeesPage() {
             employees={filteredEmployees}
             isLoading={employeesQuery.isLoading}
             canManage={canManageEmployees}
+            canDeactivate={membership?.role === "OWNER"}
+            currentUserId={user?.id}
+            deactivatingEmployeeId={deactivate.isPending ? deactivate.variables : null}
             onInvite={(employee) => { createInvitation.reset(); setInvitationRole("EMPLOYEE"); setEmployeeToInvite(employee); }}
+            onDeactivate={(employee) => { void handleDeactivate(employee); }}
           />
         {!employeesQuery.isLoading && employees.length > 0 && (
           <div className="employee-results-count">{t("Showing")} {filteredEmployees.length} {t("of")} {employees.length} {t("employees")}</div>

@@ -41,6 +41,7 @@ export const PERMISSIONS = [
   "employees.read.compensation",
   "employees.manage",
   "employees.invite",
+  "employees.deactivate",
   "invoices.read",
   "invoices.manage",
   "payments.read",
@@ -55,7 +56,7 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 const ownerPermissions: readonly Permission[] = PERMISSIONS;
 const adminPermissions: readonly Permission[] = PERMISSIONS.filter(
-  (permission) => permission !== "orders.pricing.manage",
+  (permission) => permission !== "orders.pricing.manage" && permission !== "employees.deactivate",
 );
 
 /**

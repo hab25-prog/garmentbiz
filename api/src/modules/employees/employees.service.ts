@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import {
   authorizeEmployeeInvitationActor,
+  EmployeeInvitationError,
   isValidInvitationEmail,
   type InvitationActor,
 } from "./employee-invitations.service.js";
@@ -164,6 +165,114 @@ export async function updateEmployee(
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       throw employeeUniqueConflict(error);
+    }
+    throw error;
+  }
+}
+
+/** Deactivates the business-local profile and membership without deleting user or history. */
+export async function deactivateEmployee(
+  businessId: string,
+  employeeId: string,
+  actor: InvitationActor,
+  database: PrismaClient = prisma,
+) {
+  if (actor.businessId !== businessId) {
+    throw new EmployeeInvitationError("Employee not found", 404);
+  }
+
+  try {
+    return await database.$transaction(async (tx) => {
+    const actorMembership = await authorizeEmployeeInvitationActor(tx, actor);
+    if (actorMembership && actorMembership.role !== "OWNER") {
+      throw new EmployeeInvitationError("Only the business owner can deactivate employees", 403);
+    }
+
+    const lockedEmployee = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Employee"
+      WHERE "id" = ${employeeId} AND "businessId" = ${businessId}
+      FOR UPDATE
+    `;
+    if (lockedEmployee.length !== 1) throw new EmployeeInvitationError("Employee not found", 404);
+
+    const employee = await tx.employee.findFirst({
+      where: { id: employeeId, businessId },
+      select: { id: true, userId: true, fullName: true, isActive: true },
+    });
+    if (!employee) throw new EmployeeInvitationError("Employee not found", 404);
+    if (!employee.isActive) throw new EmployeeInvitationError("This employee is already inactive", 409);
+    if (employee.userId === actor.userId) {
+      throw new EmployeeInvitationError("You cannot deactivate your own employee profile", 409);
+    }
+
+    let targetMembership: { id: string; role: string; isActive: boolean } | null = null;
+    if (employee.userId) {
+      const lockedMembership = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Membership"
+        WHERE "businessId" = ${businessId} AND "userId" = ${employee.userId}
+        FOR UPDATE
+      `;
+      if (lockedMembership.length > 0) {
+        targetMembership = await tx.membership.findFirst({
+          where: { id: lockedMembership[0]!.id, businessId, userId: employee.userId },
+          select: { id: true, role: true, isActive: true },
+        });
+      }
+      if (targetMembership?.role === "OWNER") {
+        throw new EmployeeInvitationError("The business owner cannot be deactivated from the employee directory", 409);
+      }
+    }
+
+    const now = new Date();
+    const employeeUpdate = await tx.employee.updateMany({
+      where: { id: employeeId, businessId, isActive: true },
+      data: { isActive: false },
+    });
+    if (employeeUpdate.count !== 1) throw new EmployeeInvitationError("The employee changed concurrently. Refresh and try again", 409);
+
+    let invitationsRevoked = 0;
+    if (targetMembership) {
+      await tx.membership.updateMany({
+        where: { id: targetMembership.id, businessId, userId: employee.userId!, isActive: true },
+        data: { isActive: false },
+      });
+      await tx.session.updateMany({
+        where: { membershipId: targetMembership.id, revokedAt: null },
+        data: { revokedAt: now, rotatedToSessionId: null },
+      });
+    }
+    const revoked = await tx.employeeInvitation.updateMany({
+      where: { businessId, employeeId, status: "PENDING" },
+      data: { status: "REVOKED", revokedAt: now, revokedByMembershipId: actor.membershipId },
+    });
+    invitationsRevoked = revoked.count;
+
+    await tx.employeeAuditLog.create({
+      data: {
+        businessId,
+        employeeId,
+        actorUserId: actor.userId,
+        actorMembershipId: actor.membershipId,
+        actorNameSnapshot: actorMembership.user.fullName,
+        action: "DEACTIVATED",
+        previousValues: {
+          employeeIsActive: true,
+          membershipIsActive: targetMembership?.isActive ?? null,
+        },
+        newValues: {
+          employeeIsActive: false,
+          membershipIsActive: targetMembership ? false : null,
+          pendingInvitationsRevoked: invitationsRevoked,
+        },
+        createdAt: now,
+      },
+    });
+
+    return { id: employee.id, fullName: employee.fullName, isActive: false };
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+      throw new EmployeeInvitationError("The employee record changed concurrently. Refresh and try again", 409);
     }
     throw error;
   }

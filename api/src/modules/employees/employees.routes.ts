@@ -3,6 +3,7 @@ import {
   createEmployeeController,
   createEmployeeInvitationController,
   acceptEmployeeInvitationController,
+  deactivateEmployeeController,
   getEmployeesController,
   resendEmployeeInvitationController,
   revokeEmployeeInvitationController,
@@ -28,6 +29,7 @@ router.post("/:employeeId/invitations", requirePermission("employees.invite"), r
 router.post("/:employeeId/invitations/resend", requirePermission("employees.invite"), requireCsrf, resendEmployeeInvitationController);
 router.post("/:employeeId/invitations/revoke", requirePermission("employees.invite"), requireCsrf, revokeEmployeeInvitationController);
 router.patch("/:employeeId", requirePermission("employees.manage"), requireCsrf, updateEmployeeController);
+router.post("/:employeeId/deactivate", requirePermission("employees.deactivate"), requireCsrf, deactivateEmployeeController);
 router.get("/", requirePermission("employees.read.basic"), getEmployeesController);
 
 export default router;

@@ -36,3 +36,13 @@ export function useCreateEmployeeInvitation() {
     },
   });
 }
+
+export function useDeactivateEmployee() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (employeeId: string) => employeesApi.deactivate(employeeId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: employeeKeys.all });
+    },
+  });
+}

@@ -9,4 +9,11 @@ export const employeesApi = {
   create(input: CreateEmployeeInput): Promise<Employee> {
     return apiClient.post<Employee>("/api/employees", input);
   },
+
+  deactivate(employeeId: string): Promise<{ id: string; fullName: string; isActive: false }> {
+    return apiClient.post<{ id: string; fullName: string; isActive: false }>(
+      `/api/employees/${encodeURIComponent(employeeId)}/deactivate`,
+      {},
+    );
+  },
 };

@@ -19,7 +19,6 @@ import {
   Settings,
   Menu,
   Search,
-  Bell,
   Sun,
   Moon,
   ChevronDown,
@@ -175,10 +174,6 @@ function AppShell() {
               className="icon-button"
               onClick={() => setDarkMode(!darkMode)}>
               {darkMode ? <Sun size={19} /> : <Moon size={19} />}
-            </button>
-            <button className="icon-button notification">
-              <Bell size={19} />
-              <span />
             </button>
             <div className="user-profile">
               <div className="user-avatar">

@@ -227,7 +227,7 @@ export async function acceptEmployeeInvitation(
   rawToken: string,
   password: string,
   dependencies: AcceptEmployeeInvitationDependencies = {},
-): Promise<{ accepted: true }> {
+): Promise<{ accepted: true; emailNeedsVerification: boolean }> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(rawToken)) throw invalidInvitation();
   const database = dependencies.database ?? prisma;
   const tokenHash = hashToken(rawToken);
@@ -272,5 +272,5 @@ export async function acceptEmployeeInvitation(
       console.warn("Employee invitation accepted; verification email request could not be completed");
     }
   }
-  return { accepted: true };
+  return { accepted: true, emailNeedsVerification: result.emailNeedsVerification };
 }

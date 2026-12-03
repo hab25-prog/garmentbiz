@@ -30,6 +30,10 @@ enum EmployeeInvitationStatus {
   REVOKED
 }
 
+enum EmployeeAuditAction {
+  DEACTIVATED
+}
+
 model Business {
   id        String  @id @default(cuid())
   name      String
@@ -70,6 +74,7 @@ model Business {
   unitConversions                UnitConversion[]
   invoices                       Invoice[]
   payments                       Payment[]
+  employeeAuditLogs              EmployeeAuditLog[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -96,6 +101,7 @@ model User {
   voidedExpenses          Expense[]                @relation("ExpenseVoidedBy")
   expenseAuditLogs        ExpenseAuditLog[]
   emailVerificationTokens EmailVerificationToken[]
+  employeeAuditLogs       EmployeeAuditLog[]       @relation("EmployeeAuditActor")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -129,6 +135,7 @@ model Membership {
   inventoryOperations         InventoryOperation[]
   expenseAuditLogs            ExpenseAuditLog[]
   employeeProfiles            Employee[]
+  employeeAuditLogs           EmployeeAuditLog[]   @relation("EmployeeAuditActorMembership")
   acceptedEmployeeInvitations EmployeeInvitation[] @relation("EmployeeInvitationAcceptedBy")
   revokedEmployeeInvitations  EmployeeInvitation[] @relation("EmployeeInvitationRevokedBy")
 
@@ -291,6 +298,7 @@ model Employee {
   user        User?                @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   membership  Membership?          @relation(fields: [businessId, userId], references: [businessId, userId], onDelete: Restrict, onUpdate: Cascade)
   invitations EmployeeInvitation[]
+  auditLogs   EmployeeAuditLog[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -333,6 +341,29 @@ model EmployeeInvitation {
   @@index([employeeId, status])
   @@index([expiresAt, status])
   @@index([inviterMembershipId, createdAt])
+}
+
+model EmployeeAuditLog {
+  id                String              @id @default(cuid())
+  businessId        String
+  employeeId        String
+  actorUserId       String
+  actorMembershipId String
+  actorNameSnapshot String
+  action            EmployeeAuditAction
+  previousValues    Json?
+  newValues         Json
+
+  business        Business   @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  employee        Employee   @relation(fields: [businessId, employeeId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade)
+  actorUser       User       @relation("EmployeeAuditActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  actorMembership Membership @relation("EmployeeAuditActorMembership", fields: [businessId, actorMembershipId, actorUserId], references: [businessId, id, userId], onDelete: Restrict, onUpdate: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([businessId, employeeId, createdAt])
+  @@index([actorMembershipId, createdAt])
+  @@index([actorUserId, createdAt])
 }
 
 model Supplier {

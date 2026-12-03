@@ -214,6 +214,7 @@ test("approved high-risk permissions remain restricted", () => {
 
 test("employee personnel access and compensation are restricted for all seven roles", () => {
   for (const role of roles) {
+    assert.equal(roleHasPermission(role, "employees.deactivate"), role === MembershipRole.OWNER, `${role} deactivate`);
     assert.equal(roleHasPermission(role, "employees.manage"), [MembershipRole.OWNER, MembershipRole.ADMIN].includes(role), `${role} manage`);
     assert.equal(roleHasPermission(role, "employees.read.basic"), [MembershipRole.OWNER, MembershipRole.ADMIN, MembershipRole.MANAGER, MembershipRole.ACCOUNTANT, MembershipRole.PRODUCTION_MANAGER].includes(role), `${role} roster`);
     assert.equal(roleHasPermission(role, "employees.read.compensation"), [MembershipRole.OWNER, MembershipRole.ADMIN].includes(role), `${role} compensation`);

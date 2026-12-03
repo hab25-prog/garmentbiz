@@ -162,7 +162,7 @@ async function expectInvitationError(promise: Promise<unknown>, status: number) 
 test("new invitee creates an unverified user and assigned business membership without a session", async () => {
   const { state, dependencies } = makeHarness();
   const result = await acceptEmployeeInvitation(token, "a-strong-password-123", dependencies);
-  assert.deepEqual(result, { accepted: true });
+  assert.deepEqual(result, { accepted: true, emailNeedsVerification: true });
   assert.equal(state.userCreateCount, 1);
   assert.equal(state.membershipCreateCount, 1);
   assert.equal(state.user?.email, candidate.email);
@@ -185,7 +185,8 @@ test("existing verified account keeps its password and verification state", asyn
     isActive: true,
   };
   const { state, dependencies } = makeHarness({ existingUser });
-  await acceptEmployeeInvitation(token, "existing-password-123", dependencies);
+  const result = await acceptEmployeeInvitation(token, "existing-password-123", dependencies);
+  assert.deepEqual(result, { accepted: true, emailNeedsVerification: false });
   assert.equal(state.userCreateCount, 0);
   assert.equal(state.user?.passwordHash, existingUser.passwordHash);
   assert.equal(state.user?.emailVerifiedAt, existingUser.emailVerifiedAt);
@@ -215,7 +216,8 @@ test("existing unverified account keeps its password and receives verification i
     isActive: true,
   };
   const { state, dependencies } = makeHarness({ existingUser });
-  await acceptEmployeeInvitation(token, "existing-password-123", dependencies);
+  const result = await acceptEmployeeInvitation(token, "existing-password-123", dependencies);
+  assert.deepEqual(result, { accepted: true, emailNeedsVerification: true });
   assert.equal(state.userCreateCount, 0);
   assert.equal(state.user?.passwordHash, existingUser.passwordHash);
   assert.deepEqual(state.verificationRequests, [candidate.email]);

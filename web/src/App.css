@@ -274,15 +274,6 @@
   font-size: 12px;
 }
 
-.notification span {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  height: 7px;
-  width: 7px;
-  border-radius: 50%;
-  background: #ef4444;
-}
 
 .user-profile {
   display: flex;

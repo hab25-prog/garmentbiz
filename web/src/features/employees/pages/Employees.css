@@ -61,6 +61,9 @@
 .employee-invitation-panel .employee-form-actions { grid-column: 1 / -1; margin-top: 0; }
 .employee-invite-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-size: 10px; cursor: pointer; white-space: nowrap; }
 .employee-invite-button:disabled { opacity: .55; cursor: not-allowed; }
+.employee-actions-cell { display: flex; align-items: center; gap: 7px; }
+.employee-deactivate-button { display: inline-flex; align-items: center; justify-content: center; padding: 7px 9px; border: 1px solid #fecaca; border-radius: 6px; background: #fff7f7; color: #b91c1c; font: inherit; font-size: 10px; cursor: pointer; white-space: nowrap; }
+.employee-deactivate-button:disabled { opacity: .55; cursor: not-allowed; }
 @media (max-width: 760px) {
   .employees-heading, .employee-directory-heading { align-items: stretch; flex-direction: column; }
   .employees-heading { align-items: flex-start; }
