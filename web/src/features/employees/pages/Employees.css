@@ -64,6 +64,8 @@
 .employee-actions-cell { display: flex; align-items: center; gap: 7px; }
 .employee-deactivate-button { display: inline-flex; align-items: center; justify-content: center; padding: 7px 9px; border: 1px solid #fecaca; border-radius: 6px; background: #fff7f7; color: #b91c1c; font: inherit; font-size: 10px; cursor: pointer; white-space: nowrap; }
 .employee-deactivate-button:disabled { opacity: .55; cursor: not-allowed; }
+.employee-reactivate-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 7px 9px; border: 1px solid #bbf7d0; border-radius: 6px; background: #f0fdf4; color: #15803d; font: inherit; font-size: 10px; cursor: pointer; white-space: nowrap; }
+.employee-reactivate-button:disabled { opacity: .55; cursor: wait; }
 @media (max-width: 760px) {
   .employees-heading, .employee-directory-heading { align-items: stretch; flex-direction: column; }
   .employees-heading { align-items: flex-start; }

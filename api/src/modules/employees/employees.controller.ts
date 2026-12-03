@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { assertRequestedBusiness } from "../../middleware/auth.middleware.js";
-import { createEmployee, deactivateEmployee, getEmployees, updateEmployee } from "./employees.service.js";
+import { createEmployee, deactivateEmployee, getEmployees, reactivateEmployee, updateEmployee } from "./employees.service.js";
 import { isValidInvitationEmail } from "./employee-invitations.service.js";
 import {
   createEmployeeInvitation,
@@ -407,5 +407,35 @@ export async function deactivateEmployeeController(req: Request, res: Response) 
     }
     console.error("Employee deactivation failed");
     return res.status(500).json({ success: false, message: "Unable to deactivate this employee" });
+  }
+}
+
+export async function reactivateEmployeeController(req: Request, res: Response) {
+  const businessId = assertRequestedBusiness(req, res, req.body?.businessId);
+  if (!businessId) return;
+  const employeeId = req.params.employeeId;
+  if (typeof employeeId !== "string" || !employeeId.trim()) {
+    return res.status(400).json({ success: false, message: "Employee ID is required" });
+  }
+  if (req.body !== undefined && (typeof req.body !== "object" || req.body === null || Array.isArray(req.body) || Object.keys(req.body).length !== 0)) {
+    return res.status(400).json({ success: false, message: "Reactivation does not accept request fields" });
+  }
+  const principal = req.businessPrincipal;
+  if (!principal) return res.status(401).json({ success: false, message: "Authentication required" });
+  try {
+    const employee = await reactivateEmployee(businessId, employeeId.trim(), {
+      businessId: principal.businessId,
+      membershipId: principal.membershipId,
+      userId: principal.userId,
+    });
+    return res.status(200).json({
+      success: true,
+      message: "Employee reactivated. Previously revoked sessions remain revoked; the employee must sign in again.",
+      data: employee,
+    });
+  } catch (error) {
+    if (error instanceof EmployeeInvitationError) return res.status(error.status).json({ success: false, message: error.message });
+    console.error("Employee reactivation failed");
+    return res.status(500).json({ success: false, message: "Unable to reactivate this employee" });
   }
 }

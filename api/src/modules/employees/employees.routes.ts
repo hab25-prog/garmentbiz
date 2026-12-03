@@ -6,6 +6,7 @@ import {
   deactivateEmployeeController,
   getEmployeesController,
   resendEmployeeInvitationController,
+  reactivateEmployeeController,
   revokeEmployeeInvitationController,
   updateEmployeeController,
 } from "./employees.controller.js";
@@ -30,6 +31,7 @@ router.post("/:employeeId/invitations/resend", requirePermission("employees.invi
 router.post("/:employeeId/invitations/revoke", requirePermission("employees.invite"), requireCsrf, revokeEmployeeInvitationController);
 router.patch("/:employeeId", requirePermission("employees.manage"), requireCsrf, updateEmployeeController);
 router.post("/:employeeId/deactivate", requirePermission("employees.deactivate"), requireCsrf, deactivateEmployeeController);
+router.post("/:employeeId/reactivate", requirePermission("employees.manage"), requireCsrf, reactivateEmployeeController);
 router.get("/", requirePermission("employees.read.basic"), getEmployeesController);
 
 export default router;

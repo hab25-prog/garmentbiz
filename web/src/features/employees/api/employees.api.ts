@@ -20,4 +20,11 @@ export const employeesApi = {
       {},
     );
   },
+
+  reactivate(employeeId: string): Promise<{ id: string; fullName: string; isActive: true }> {
+    return apiClient.post<{ id: string; fullName: string; isActive: true }>(
+      `/api/employees/${encodeURIComponent(employeeId)}/reactivate`,
+      {},
+    );
+  },
 };

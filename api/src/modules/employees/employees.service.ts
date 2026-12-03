@@ -284,6 +284,111 @@ export async function deactivateEmployee(
   }
 }
 
+/** Reactivates a business-local employee profile. Revoked sessions remain revoked. */
+export async function reactivateEmployee(
+  businessId: string,
+  employeeId: string,
+  actor: InvitationActor,
+  database: PrismaClient = prisma,
+) {
+  if (actor.businessId !== businessId) {
+    throw new EmployeeInvitationError("Employee not found", 404);
+  }
+
+  try {
+    return await database.$transaction(async (tx) => {
+      const actorMembership = await authorizeEmployeeInvitationActor(tx, actor);
+      const lockedEmployee = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Employee"
+        WHERE "id" = ${employeeId} AND "businessId" = ${businessId}
+        FOR UPDATE
+      `;
+      if (lockedEmployee.length !== 1) throw new EmployeeInvitationError("Employee not found", 404);
+
+      const employee = await tx.employee.findFirst({
+        where: { id: employeeId, businessId },
+        select: { id: true, userId: true, fullName: true, isActive: true },
+      });
+      if (!employee) throw new EmployeeInvitationError("Employee not found", 404);
+      if (employee.isActive) throw new EmployeeInvitationError("This employee is already active", 409);
+      if (employee.userId === actor.userId) {
+        throw new EmployeeInvitationError("You cannot reactivate your own employee profile", 409);
+      }
+
+      let targetMembership: { id: string; role: string; isActive: boolean } | null = null;
+      if (employee.userId) {
+        const lockedMembership = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "Membership"
+          WHERE "businessId" = ${businessId} AND "userId" = ${employee.userId}
+          FOR UPDATE
+        `;
+        if (lockedMembership.length > 0) {
+          targetMembership = await tx.membership.findFirst({
+            where: { id: lockedMembership[0]!.id, businessId, userId: employee.userId },
+            select: { id: true, role: true, isActive: true },
+          });
+        }
+        if (!targetMembership) {
+          throw new EmployeeInvitationError("The linked business membership could not be found", 409);
+        }
+        if (targetMembership.role === "OWNER") {
+          throw new EmployeeInvitationError("An owner membership cannot be restored from the employee directory", 409);
+        }
+        if (!targetMembership.isActive && actorMembership.role !== "OWNER") {
+          throw new EmployeeInvitationError("Only the business owner can restore inactive business access", 403);
+        }
+      }
+
+      const now = new Date();
+      const employeeUpdate = await tx.employee.updateMany({
+        where: { id: employeeId, businessId, isActive: false },
+        data: { isActive: true },
+      });
+      if (employeeUpdate.count !== 1) {
+        throw new EmployeeInvitationError("The employee record changed concurrently. Refresh and try again", 409);
+      }
+
+      if (targetMembership && !targetMembership.isActive) {
+        const membershipUpdate = await tx.membership.updateMany({
+          where: { id: targetMembership.id, businessId, userId: employee.userId!, isActive: false },
+          data: { isActive: true },
+        });
+        if (membershipUpdate.count !== 1) {
+          throw new EmployeeInvitationError("The business membership changed concurrently. Refresh and try again", 409);
+        }
+      }
+
+      await tx.employeeAuditLog.create({
+        data: {
+          businessId,
+          employeeId,
+          actorUserId: actor.userId,
+          actorMembershipId: actor.membershipId,
+          actorNameSnapshot: actorMembership.user.fullName,
+          action: "REACTIVATED",
+          previousValues: {
+            employeeIsActive: false,
+            membershipIsActive: targetMembership?.isActive ?? null,
+          },
+          newValues: {
+            employeeIsActive: true,
+            membershipIsActive: targetMembership ? true : null,
+            sessionsRestored: false,
+          },
+          createdAt: now,
+        },
+      });
+
+      return { id: employee.id, fullName: employee.fullName, isActive: true };
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+      throw new EmployeeInvitationError("The employee record changed concurrently. Refresh and try again", 409);
+    }
+    throw error;
+  }
+}
+
 export async function getEmployees(businessId: string, includeSensitive: boolean) {
   return prisma.employee.findMany({
     where: { businessId },

@@ -47,6 +47,16 @@ export function useDeactivateEmployee() {
   });
 }
 
+export function useReactivateEmployee() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (employeeId: string) => employeesApi.reactivate(employeeId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: employeeKeys.all });
+    },
+  });
+}
+
 export function useUpdateEmployee() {
   const queryClient = useQueryClient();
   return useMutation({

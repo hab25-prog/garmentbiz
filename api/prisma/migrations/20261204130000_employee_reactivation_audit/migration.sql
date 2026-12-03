@@ -1,0 +1,1 @@
+ALTER TYPE "EmployeeAuditAction" ADD VALUE 'REACTIVATED';

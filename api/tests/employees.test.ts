@@ -5,7 +5,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { prisma } from "../src/database/prisma.js";
 import { createEmployeeController, updateEmployeeController } from "../src/modules/employees/employees.controller.js";
-import { createEmployee, formatEmployeeCode, updateEmployee } from "../src/modules/employees/employees.service.js";
+import { createEmployee, formatEmployeeCode, reactivateEmployee, updateEmployee } from "../src/modules/employees/employees.service.js";
 import { EmployeeInvitationError } from "../src/modules/employees/employee-invitations.service.js";
 
 function stubMethod(target: object, name: string, replacement: (...args: never[]) => unknown) {
@@ -107,6 +107,76 @@ test("employee code generation is business-scoped and increments from the migrat
   assert.equal(second.state.status, 201);
   assert.deepEqual(database.created.map((row) => row.employeeCode).sort(), ["EMP-0043", "EMP-0044"]);
   assert.equal(formatEmployeeCode(10000n), "EMP-10000");
+});
+
+test("owner reactivation restores an inactive employee and linked membership, audits the change, and leaves sessions revoked", async () => {
+  const writes: string[] = [];
+  const tx = {
+    $queryRaw: async (strings: TemplateStringsArray) => {
+      const sql = strings.join(" ");
+      if (sql.includes('JOIN "Business"')) return [{ id: "membership-owner" }];
+      if (sql.includes('FROM "Employee"')) return [{ id: "employee-2" }];
+      return [{ id: "membership-employee" }];
+    },
+    membership: {
+      findFirst: async ({ where }: { where: { userId?: string } }) => where.userId === "owner-user"
+        ? { role: "OWNER", business: { name: "Workshop" }, user: { fullName: "Owner" } }
+        : { id: "membership-employee", role: "EMPLOYEE", isActive: false },
+      updateMany: async () => { writes.push("membership"); return { count: 1 }; },
+    },
+    employee: {
+      findFirst: async () => ({ id: "employee-2", userId: "employee-user", fullName: "Staff", isActive: false }),
+      updateMany: async () => { writes.push("employee"); return { count: 1 }; },
+    },
+    employeeAuditLog: {
+      create: async ({ data }: { data: { action: string; previousValues: unknown; newValues: unknown } }) => {
+        writes.push(`audit:${data.action}:${JSON.stringify(data.previousValues)}:${JSON.stringify(data.newValues)}`);
+        return data;
+      },
+    },
+  };
+  const database = { $transaction: async <T>(callback: (transaction: typeof tx) => Promise<T>) => callback(tx) } as unknown as PrismaClient;
+  const employee = await reactivateEmployee("business-a", "employee-2", {
+    businessId: "business-a", membershipId: "membership-owner", userId: "owner-user",
+  }, database);
+
+  assert.deepEqual(employee, { id: "employee-2", fullName: "Staff", isActive: true });
+  assert.deepEqual(writes.map((write) => write.startsWith("audit:") ? "audit" : write), ["employee", "membership", "audit"]);
+  const auditWrite = writes.find((write) => write.startsWith("audit:")) ?? "";
+  assert.ok(auditWrite.startsWith('audit:REACTIVATED:'));
+  assert.ok(auditWrite.includes('"sessionsRestored":false'));
+});
+
+test("admin cannot restore a linked employee's inactive business membership", async () => {
+  const writes: string[] = [];
+  const tx = {
+    $queryRaw: async (strings: TemplateStringsArray) => {
+      const sql = strings.join(" ");
+      if (sql.includes('JOIN "Business"')) return [{ id: "membership-admin" }];
+      if (sql.includes('FROM "Employee"')) return [{ id: "employee-2" }];
+      return [{ id: "membership-employee" }];
+    },
+    membership: {
+      findFirst: async ({ where }: { where: { userId?: string } }) => where.userId === "admin-user"
+        ? { role: "ADMIN", business: { name: "Workshop" }, user: { fullName: "Admin" } }
+        : { id: "membership-employee", role: "EMPLOYEE", isActive: false },
+      updateMany: async () => { writes.push("membership"); return { count: 1 }; },
+    },
+    employee: {
+      findFirst: async () => ({ id: "employee-2", userId: "employee-user", fullName: "Staff", isActive: false }),
+      updateMany: async () => { writes.push("employee"); return { count: 1 }; },
+    },
+    employeeAuditLog: { create: async () => { writes.push("audit"); } },
+  };
+  const database = { $transaction: async <T>(callback: (transaction: typeof tx) => Promise<T>) => callback(tx) } as unknown as PrismaClient;
+
+  await assert.rejects(
+    reactivateEmployee("business-a", "employee-2", {
+      businessId: "business-a", membershipId: "membership-admin", userId: "admin-user",
+    }, database),
+    (error: unknown) => error instanceof EmployeeInvitationError && error.status === 403,
+  );
+  assert.deepEqual(writes, []);
 });
 
 test("separate businesses have independent employee-code sequences", async () => {

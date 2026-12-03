@@ -1,5 +1,5 @@
 import { LocalizedText, translateCurrent } from "../../../app/providers/LanguageProvider";
-import { BriefcaseBusiness, CalendarDays, Mail, Pencil, Phone, Users } from "lucide-react";
+import { BriefcaseBusiness, CalendarDays, Mail, Pencil, Phone, RotateCw, Users } from "lucide-react";
 import type { Employee } from "../types/employee.types";
 import { formatAppDate } from "../../../app/utils/format-app-date";
 
@@ -8,11 +8,14 @@ interface EmployeesTableProps {
   isLoading: boolean;
   canManage: boolean;
   canDeactivate: boolean;
+  canReactivateEmployee: (employee: Employee) => boolean;
   currentUserId?: string;
   deactivatingEmployeeId?: string | null;
+  reactivatingEmployeeId?: string | null;
   onInvite: (employee: Employee) => void;
   onEdit: (employee: Employee) => void;
   onDeactivate: (employee: Employee) => void;
+  onReactivate: (employee: Employee) => void;
 }
 
 function formatHireDate(value: string | null): string {
@@ -29,7 +32,7 @@ function formatMonthlySalary(value: string): string {
   return `ETB ${amount.toLocaleString("en-ET", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export default function EmployeesTable({ employees, isLoading, canManage, canDeactivate, currentUserId, deactivatingEmployeeId, onInvite, onEdit, onDeactivate }: EmployeesTableProps) {
+export default function EmployeesTable({ employees, isLoading, canManage, canDeactivate, canReactivateEmployee, currentUserId, deactivatingEmployeeId, reactivatingEmployeeId, onInvite, onEdit, onDeactivate, onReactivate }: EmployeesTableProps) {
   return (
     <div className="employee-table-container">
       <table className="employee-table">
@@ -87,6 +90,12 @@ export default function EmployeesTable({ employees, isLoading, canManage, canDea
                   onClick={() => onDeactivate(employee)}
                   title={employee.userId === currentUserId ? translateCurrent("You cannot deactivate your own employee profile") : undefined}
                 >{deactivatingEmployeeId === employee.id ? <LocalizedText text={"Deactivating…"} /> : <LocalizedText text={"Deactivate"} />}</button>}
+                {!employee.isActive && canReactivateEmployee(employee) && <button
+                  className="employee-reactivate-button"
+                  type="button"
+                  disabled={reactivatingEmployeeId === employee.id}
+                  onClick={() => onReactivate(employee)}
+                ><RotateCw size={14} />{reactivatingEmployeeId === employee.id ? <LocalizedText text={"Reactivating…"} /> : <LocalizedText text={"Reactivate"} />}</button>}
               </td>}
             </tr>
           ))}

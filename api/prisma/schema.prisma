@@ -32,6 +32,7 @@ enum EmployeeInvitationStatus {
 
 enum EmployeeAuditAction {
   DEACTIVATED
+  REACTIVATED
 }
 
 model Business {

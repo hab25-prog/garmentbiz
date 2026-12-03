@@ -3,7 +3,7 @@ import { Plus, RefreshCw, Search, UserRound } from "lucide-react";
 import EmployeeForm from "../components/EmployeeForm";
 import EmployeeEditForm from "../components/EmployeeEditForm";
 import EmployeesTable from "../components/EmployeesTable";
-import { useCreateEmployee, useCreateEmployeeInvitation, useDeactivateEmployee, useEmployees, useUpdateEmployee } from "../hooks/useEmployees";
+import { useCreateEmployee, useCreateEmployeeInvitation, useDeactivateEmployee, useEmployees, useReactivateEmployee, useUpdateEmployee } from "../hooks/useEmployees";
 import type { CreateEmployeeInput, Employee, UpdateEmployeeInput } from "../types/employee.types";
 import "./Employees.css";
 import { useLanguage } from "../../../app/providers/LanguageProvider";
@@ -26,6 +26,7 @@ export default function EmployeesPage() {
   const createEmployee = useCreateEmployee();
   const createInvitation = useCreateEmployeeInvitation();
   const deactivate = useDeactivateEmployee();
+  const reactivate = useReactivateEmployee();
   const updateEmployee = useUpdateEmployee();
   const employees = employeesQuery.data ?? [];
 
@@ -73,6 +74,23 @@ export default function EmployeesPage() {
       toast.success(t("Employee deactivated. Business access was removed and historical records were preserved."));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("Unable to deactivate this employee."));
+    }
+  }
+
+  async function handleReactivate(employee: Employee) {
+    const linkedMembershipMayBeRestored = Boolean(employee.userId);
+    const confirmed = window.confirm(t(
+      linkedMembershipMayBeRestored
+        ? "Reactivate {name}? This restores their business access, but previously revoked sessions remain revoked and they must sign in again."
+        : "Reactivate {name} as an active employee?",
+      { name: employee.fullName },
+    ));
+    if (!confirmed || reactivate.isPending) return;
+    try {
+      await reactivate.mutateAsync(employee.id);
+      toast.success(t("Employee reactivated. Previously revoked sessions remain revoked."));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("Unable to reactivate this employee."));
     }
   }
 
@@ -189,11 +207,14 @@ export default function EmployeesPage() {
             isLoading={employeesQuery.isLoading}
             canManage={canManageEmployees}
             canDeactivate={membership?.role === "OWNER"}
+            canReactivateEmployee={(employee) => membership?.role === "OWNER" || (membership?.role === "ADMIN" && !employee.userId)}
             currentUserId={user?.id}
             deactivatingEmployeeId={deactivate.isPending ? deactivate.variables : null}
+            reactivatingEmployeeId={reactivate.isPending ? reactivate.variables : null}
             onInvite={(employee) => { createInvitation.reset(); setInvitationRole("EMPLOYEE"); setEmployeeToInvite(employee); }}
             onEdit={(employee) => { setShowForm(false); updateEmployee.reset(); setEmployeeToEdit(employee); }}
             onDeactivate={(employee) => { void handleDeactivate(employee); }}
+            onReactivate={(employee) => { void handleReactivate(employee); }}
           />
         {!employeesQuery.isLoading && employees.length > 0 && (
           <div className="employee-results-count">{t("Showing")} {filteredEmployees.length} {t("of")} {employees.length} {t("employees")}</div>
