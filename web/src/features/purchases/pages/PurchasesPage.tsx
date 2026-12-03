@@ -23,7 +23,7 @@ export default function PurchasesPage() {
   const createMutation = useCreatePurchase();
   const receiveMutation = useReceivePurchase();
 
-  const purchases = purchasesQuery.data ?? [];
+  const purchases = useMemo(() => purchasesQuery.data ?? [], [purchasesQuery.data]);
 
   const filteredPurchases = useMemo(() => {
     const query = search.trim().toLowerCase();

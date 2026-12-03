@@ -125,15 +125,23 @@ async function sendVerificationEmail({ email, fullName, token }: VerificationEma
   const transport = createSmtpTransport();
   const safeName = escapeHtml(fullName);
   try {
-    await transport.sendMail({
+    const result = await transport.sendMail({
       from: requiredEnvironment("SMTP_FROM"),
       to: email,
       subject: "Verify your GarmentBiz email",
       text: `Hello ${fullName},\n\nVerify your email address within 24 hours by opening this link:\n${link}\n\nIf you did not create a GarmentBiz account, you can ignore this message.`,
       html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1f2937"><h1 style="font-size:22px">Verify your email</h1><p>Hello ${safeName},</p><p>Confirm your email address to finish setting up your GarmentBiz account. This link expires in 24 hours.</p><p><a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 18px;background:#155e75;color:#fff;text-decoration:none;border-radius:6px">Verify email address</a></p><p>If the button does not work, open this link:</p><p>${escapeHtml(link)}</p><p>If you did not create a GarmentBiz account, you can ignore this message.</p></div>`,
     });
+    assertVerificationRecipientAccepted(result);
   } finally {
     transport.close();
+  }
+}
+
+/** SMTP completion alone is insufficient when a server reports recipient rejection without throwing. */
+export function assertVerificationRecipientAccepted(result: { accepted?: unknown[]; rejected?: unknown[] }): void {
+  if (!result.accepted?.length || result.rejected?.length) {
+    throw new Error("SMTP did not accept the verification email recipient");
   }
 }
 

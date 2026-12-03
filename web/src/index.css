@@ -29,7 +29,9 @@ body {
 }
 
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
 }
 
@@ -46,4 +48,36 @@ button {
 
 table {
   border-spacing: 0;
+}
+
+/* Shared native select styling; native controls retain their built-in keyboard behavior. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  min-height: 42px;
+  padding: 0.625rem 2.5rem 0.625rem 0.875rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.625rem;
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1rem;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+select:not([multiple]):not([size]):hover:not(:disabled) {
+  border-color: #94a3b8;
+}
+
+select:not([multiple]):not([size]):focus-visible {
+  outline: 3px solid rgb(43 58 158 / 22%);
+  outline-offset: 1px;
+  border-color: #2b3a9e;
+}
+
+select:not([multiple]):not([size]):disabled {
+  background-color: #f1f5f9;
+  color: #64748b;
+  cursor: not-allowed;
 }

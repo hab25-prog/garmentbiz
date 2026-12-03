@@ -40,9 +40,10 @@ const initialFilters: ExpenseListFilters = {
 interface ExpensesPageProps {
   openCreateFormRequest?: boolean;
   onCreateFormRequestHandled?: () => void;
+  initialCategory?: ExpenseCategory;
 }
 
-export default function ExpensesPage({ openCreateFormRequest = false, onCreateFormRequestHandled }: ExpensesPageProps) {
+export default function ExpensesPage({ openCreateFormRequest = false, onCreateFormRequestHandled, initialCategory }: ExpensesPageProps) {
   const { membership } = useAuth();
   if (!membership || !viewRoles.has(membership.role)) {
     return (
@@ -59,6 +60,7 @@ export default function ExpensesPage({ openCreateFormRequest = false, onCreateFo
     <ExpensesWorkspace
       businessId={membership.business.id}
       canCreate={["OWNER", "ADMIN", "ACCOUNTANT"].includes(membership.role)}
+      initialCategory={initialCategory}
       openCreateFormRequest={openCreateFormRequest}
       onCreateFormRequestHandled={onCreateFormRequestHandled}
     />
@@ -70,13 +72,15 @@ function ExpensesWorkspace({
   canCreate,
   openCreateFormRequest,
   onCreateFormRequestHandled,
+  initialCategory,
 }: {
   businessId: string;
   canCreate: boolean;
   openCreateFormRequest: boolean;
   onCreateFormRequestHandled?: () => void;
+  initialCategory?: ExpenseCategory;
 }) {
-  const [filters, setFilters] = useState<ExpenseListFilters>(initialFilters);
+  const [filters, setFilters] = useState<ExpenseListFilters>(() => ({ ...initialFilters, ...(initialCategory ? { category: initialCategory } : {}) }));
   const [searchInput, setSearchInput] = useState("");
   const [selectedExpenseId, setSelectedExpenseId] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(() => openCreateFormRequest && canCreate);

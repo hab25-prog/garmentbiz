@@ -4,7 +4,7 @@ import argon2 from "argon2";
 import { prisma } from "../src/database/prisma.js";
 import { AuthError, getCurrentUser, login, register, resendVerification, VERIFICATION_TOKEN_DURATION_MS, verifyEmail } from "../src/modules/auth/auth.service.js";
 import { createOpaqueToken, hashToken, verifyAccessToken } from "../src/modules/auth/auth.security.js";
-import { verificationEmailDelivery } from "../src/modules/auth/email.service.js";
+import { assertVerificationRecipientAccepted, verificationEmailDelivery } from "../src/modules/auth/email.service.js";
 
 const TEST_JWT_SECRET = "test-only-jwt-secret-with-at-least-32-bytes";
 
@@ -32,6 +32,12 @@ function readAuthError(operation: () => Promise<unknown>): Promise<AuthError> {
     },
   );
 }
+
+test("verification SMTP recipient must be explicitly accepted", () => {
+  assert.doesNotThrow(() => assertVerificationRecipientAccepted({ accepted: ["accepted@example.test"], rejected: [] }));
+  assert.throws(() => assertVerificationRecipientAccepted({ accepted: [], rejected: ["rejected@example.test"] }), /SMTP did not accept the verification email recipient/);
+  assert.throws(() => assertVerificationRecipientAccepted({ accepted: ["accepted@example.test"], rejected: ["another@example.test"] }), /SMTP did not accept the verification email recipient/);
+});
 
 test("unknown, inactive and wrong-password logins share the same generic failure", async (t) => {
   configureTestSecret(t);

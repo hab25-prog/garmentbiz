@@ -114,7 +114,7 @@ function AppShell() {
         </div>
 
         <nav className="sidebar-nav">
-          {navigation.filter((item) => !("name" in item) || item.name !== "Expenses" || canViewExpenses).map((item, index) =>
+          {navigation.filter((item) => !("name" in item) || !item.name || !["Expenses", "Salaries"].includes(item.name) || canViewExpenses).map((item, index) =>
             "title" in item ? (
               sidebarOpen && (
                 <div className="nav-heading" key={index}>
@@ -212,6 +212,8 @@ function AppShell() {
             <MaterialsPage />
           ) : activePage === "Inventory" ? (
             <InventoryPage />
+          ) : activePage === "Low Stock" ? (
+            <InventoryPage initialTab="Low Stock" />
           ) : activePage === "Stock Movements" ? (
             <InventoryPage initialTab="History" />
           ) : activePage === "Suppliers" ? (
@@ -222,11 +224,17 @@ function AppShell() {
             <OrdersPage />
           ) : activePage === "Production Batches" ? (
             <ProductionPage />
+          ) : activePage === "Material Usage" ? (
+            <ProductionPage initialDetailTab="Materials" />
+          ) : activePage === "Production Costing" ? (
+            <ProductionPage initialDetailTab="Costing" />
           ) : activePage === "Expenses" ? (
             <ExpensesPage
               openCreateFormRequest={openExpenseFormRequest}
               onCreateFormRequestHandled={() => setOpenExpenseFormRequest(false)}
             />
+          ) : activePage === "Salaries" ? (
+            <ExpensesPage initialCategory="SALARY" />
           ) : activePage === "Invoices" || activePage === "Payments" ? (
             <BillingWorkspacePage workspace={activePage} onNavigate={navigateToPage} />
           ) : activePage === "Settings" ? (

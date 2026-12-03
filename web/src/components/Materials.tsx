@@ -34,9 +34,6 @@ export default function Materials() {
   const [reorderLevel, setReorderLevel] = useState("0");
 
   async function loadMaterials() {
-    setLoading(true);
-    setError("");
-
     try {
       const response = await fetch(
         `${API_URL}/api/materials?businessId=${encodeURIComponent(BUSINESS_ID)}`,
@@ -56,7 +53,23 @@ export default function Materials() {
   }
 
   useEffect(() => {
-    loadMaterials();
+    let active = true;
+    const initialLoad = async () => {
+      try {
+        const response = await fetch(
+          `${API_URL}/api/materials?businessId=${encodeURIComponent(BUSINESS_ID)}`,
+        );
+        if (!response.ok) throw new Error("Could not load materials.");
+        const result = await response.json();
+        if (active) setMaterials(result.data ?? []);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : "Connection failed.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void initialLoad();
+    return () => { active = false; };
   }, []);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
