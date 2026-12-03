@@ -10,7 +10,6 @@ export interface CreateEmployeeInput {
   businessId: string;
   fullName: string;
   email?: string;
-  employeeCode?: string;
   phone?: string;
   jobTitle?: string;
   hireDate?: Date;
@@ -20,7 +19,6 @@ export interface CreateEmployeeInput {
 export interface UpdateEmployeeInput {
   fullName?: string;
   email?: string | null;
-  employeeCode?: string | null;
   phone?: string | null;
   jobTitle?: string | null;
   hireDate?: Date | null;
@@ -38,30 +36,49 @@ function employeeUniqueConflict(error: unknown): Error {
     : "Employee code already exists for this business");
 }
 
-export async function createEmployee(input: CreateEmployeeInput) {
-  const business = await prisma.business.findUnique({
-    where: { id: input.businessId },
-    select: { id: true },
-  });
+export function formatEmployeeCode(sequence: bigint): string {
+  return `EMP-${sequence.toString().padStart(4, "0")}`;
+}
 
-  if (!business) {
-    throw new Error("Business not found");
-  }
-
+export async function createEmployee(input: CreateEmployeeInput, database: PrismaClient = prisma) {
   try {
-    return await prisma.employee.create({
-      data: {
-        businessId: input.businessId,
-        fullName: input.fullName,
-        ...(input.email !== undefined ? { email: input.email } : {}),
-        ...(input.employeeCode !== undefined
-          ? { employeeCode: input.employeeCode }
-          : {}),
-        ...(input.phone !== undefined ? { phone: input.phone } : {}),
-        ...(input.jobTitle !== undefined ? { jobTitle: input.jobTitle } : {}),
-        ...(input.hireDate !== undefined ? { hireDate: input.hireDate } : {}),
-        ...(input.monthlySalary !== undefined ? { monthlySalary: new Prisma.Decimal(input.monthlySalary) } : {}),
-      },
+    return await database.$transaction(async (tx) => {
+      const business = await tx.business.findUnique({
+        where: { id: input.businessId },
+        select: { id: true },
+      });
+      if (!business) throw new Error("Business not found");
+
+      // Initialize lazily for businesses created after migration. The unique
+      // businessId plus atomic UPDATE serializes concurrent code allocation.
+      await tx.$executeRaw`
+        INSERT INTO "EmployeeCodeSequence" ("businessId", "lastValue")
+        VALUES (${input.businessId}, 0)
+        ON CONFLICT ("businessId") DO NOTHING
+      `;
+      const sequenceRows = await tx.$queryRaw<Array<{ lastValue: bigint }>>`
+        UPDATE "EmployeeCodeSequence"
+        SET "lastValue" = "lastValue" + 1
+        WHERE "businessId" = ${input.businessId}
+        RETURNING "lastValue"
+      `;
+      const sequence = sequenceRows[0]?.lastValue;
+      if (typeof sequence !== "bigint" || sequence < 1n) {
+        throw new Error("Employee code sequence could not be allocated");
+      }
+
+      return tx.employee.create({
+        data: {
+          businessId: input.businessId,
+          fullName: input.fullName,
+          employeeCode: formatEmployeeCode(sequence),
+          ...(input.email !== undefined ? { email: input.email } : {}),
+          ...(input.phone !== undefined ? { phone: input.phone } : {}),
+          ...(input.jobTitle !== undefined ? { jobTitle: input.jobTitle } : {}),
+          ...(input.hireDate !== undefined ? { hireDate: input.hireDate } : {}),
+          ...(input.monthlySalary !== undefined ? { monthlySalary: new Prisma.Decimal(input.monthlySalary) } : {}),
+        },
+      });
     });
   } catch (error) {
     if (

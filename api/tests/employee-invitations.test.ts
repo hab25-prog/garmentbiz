@@ -241,6 +241,28 @@ test("creation rejects invalid assignment, inactive, linked, and invalid-email e
   }
 });
 
+test("OWNER and ADMIN may assign only the roles allowed by the invitation policy", async (t) => {
+  const lowerRoles = [
+    MembershipRole.MANAGER,
+    MembershipRole.ACCOUNTANT,
+    MembershipRole.INVENTORY_MANAGER,
+    MembershipRole.PRODUCTION_MANAGER,
+    MembershipRole.EMPLOYEE,
+  ];
+
+  for (const role of [MembershipRole.ADMIN, ...lowerRoles]) {
+    const owner = harness(t);
+    await createEmployeeInvitation(actor, "employee-1", role);
+    assert.equal(owner.created[0]?.role, role);
+  }
+
+  for (const role of lowerRoles) {
+    const admin = harness(t, { role: MembershipRole.ADMIN });
+    await createEmployeeInvitation(actor, "employee-1", role);
+    assert.equal(admin.created[0]?.role, role);
+  }
+});
+
 test("creation requires the live inviter membership and rejects duplicate valid pending invitations", async (t) => {
   const noActor = harness(t, { membershipMissing: true });
   await invitationError(createEmployeeInvitation(actor, "employee-1", MembershipRole.EMPLOYEE), 403);

@@ -1,7 +1,7 @@
 export interface Employee {
   id: string;
   businessId: string;
-  employeeCode: string | null;
+  employeeCode: string;
   fullName: string;
   /** The backend omits this field from restricted-role employee rosters. */
   email?: string | null;
@@ -18,7 +18,6 @@ export interface Employee {
 export interface CreateEmployeeInput {
   fullName: string;
   email?: string;
-  employeeCode?: string;
   phone?: string;
   jobTitle?: string;
   hireDate?: string;

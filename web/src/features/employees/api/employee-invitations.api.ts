@@ -17,13 +17,22 @@ export function acceptEmployeeInvitation(input: {
   );
 }
 
-export type EmployeeInvitationRole =
-  | "ADMIN"
-  | "MANAGER"
-  | "ACCOUNTANT"
-  | "INVENTORY_MANAGER"
-  | "PRODUCTION_MANAGER"
-  | "EMPLOYEE";
+export const employeeInvitationRoles = [
+  "ADMIN",
+  "MANAGER",
+  "ACCOUNTANT",
+  "INVENTORY_MANAGER",
+  "PRODUCTION_MANAGER",
+  "EMPLOYEE",
+] as const;
+
+export type EmployeeInvitationRole = (typeof employeeInvitationRoles)[number];
+
+export function getAssignableEmployeeInvitationRoles(membershipRole?: string): EmployeeInvitationRole[] {
+  if (membershipRole === "OWNER") return [...employeeInvitationRoles];
+  if (membershipRole === "ADMIN") return employeeInvitationRoles.filter((role) => role !== "ADMIN");
+  return [];
+}
 
 export interface EmployeeInvitationDeliveryResponse {
   success: true;

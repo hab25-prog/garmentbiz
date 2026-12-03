@@ -1,30 +1,33 @@
 import { LocalizedText, translateCurrent } from "../../../app/providers/LanguageProvider";
 import { useState, type FormEvent } from "react";
 import type { CreateEmployeeInput } from "../types/employee.types";
+import type { EmployeeInvitationRole } from "../api/employee-invitations.api";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SALARY_PATTERN = /^\d{1,10}(?:\.\d{1,2})?$/;
 
 interface EmployeeFormProps {
-  onSubmit: (input: CreateEmployeeInput) => void;
+  onSubmit: (input: CreateEmployeeInput, invitationRole: EmployeeInvitationRole) => void;
+  assignableRoles: EmployeeInvitationRole[];
   isSubmitting: boolean;
   onCancel: () => void;
 }
 
 export default function EmployeeForm({
   onSubmit,
+  assignableRoles,
   isSubmitting,
   onCancel,
 }: EmployeeFormProps) {
   const [form, setForm] = useState<CreateEmployeeInput>({
     fullName: "",
     email: "",
-    employeeCode: "",
     phone: "",
     jobTitle: "",
     hireDate: "",
     monthlySalary: "",
   });
+  const [invitationRole, setInvitationRole] = useState<EmployeeInvitationRole>("EMPLOYEE");
   const [emailError, setEmailError] = useState("");
   const [salaryError, setSalaryError] = useState("");
 
@@ -49,12 +52,11 @@ export default function EmployeeForm({
     onSubmit({
       fullName: form.fullName.trim(),
       ...(email ? { email: email.toLowerCase() } : {}),
-      ...(form.employeeCode?.trim() ? { employeeCode: form.employeeCode.trim() } : {}),
       ...(form.phone?.trim() ? { phone: form.phone.trim() } : {}),
       ...(form.jobTitle?.trim() ? { jobTitle: form.jobTitle.trim() } : {}),
       ...(form.hireDate ? { hireDate: form.hireDate } : {}),
       ...(monthlySalary ? { monthlySalary } : {}),
-    });
+    }, invitationRole);
   }
 
   return (
@@ -95,13 +97,6 @@ export default function EmployeeForm({
           {emailError ? <span id="employee-email-error" className="employee-field-error" role="alert">{translateCurrent(emailError)}</span> : <small id="employee-email-help" className="employee-field-help"><LocalizedText text={"Add an email address to send an employee invitation."} /></small>}
         </label>
         <label>
-          <LocalizedText text={"\n          Employee code\n          "} /><input
-            value={form.employeeCode}
-            onChange={(event) => updateField("employeeCode", event.target.value)}
-            placeholder={translateCurrent("e.g. EMP-001")}
-          />
-        </label>
-        <label>
           <LocalizedText text={"\n          Phone number\n          "} /><input
             type="tel"
             value={form.phone}
@@ -115,6 +110,20 @@ export default function EmployeeForm({
             onChange={(event) => updateField("jobTitle", event.target.value)}
             placeholder={translateCurrent("e.g. Sewing operator")}
           />
+        </label>
+        <label>
+          <LocalizedText text={"System access role for invitation"} />
+          <select
+            value={invitationRole}
+            onChange={(event) => setInvitationRole(event.target.value as EmployeeInvitationRole)}
+            required
+            aria-describedby="employee-role-help"
+          >
+            {assignableRoles.map((role) => <option key={role} value={role}>{translateCurrent(role)}</option>)}
+          </select>
+          <small id="employee-role-help" className="employee-field-help">
+            <LocalizedText text={"The selected role is stored with the invitation and grants access after acceptance."} />
+          </small>
         </label>
         <label>
           <LocalizedText text={"\n          Hire date\n          "} /><input

@@ -8,16 +8,14 @@ import "./Employees.css";
 import { useLanguage } from "../../../app/providers/LanguageProvider";
 import { useAuth } from "../../auth/context/AuthProvider";
 import { useToast } from "../../../app/providers/toast-context";
-import type { EmployeeInvitationRole } from "../api/employee-invitations.api";
+import { getAssignableEmployeeInvitationRoles, type EmployeeInvitationRole } from "../api/employee-invitations.api";
 
 export default function EmployeesPage() {
   const { t } = useLanguage();
   const { membership } = useAuth();
   const toast = useToast();
   const canManageEmployees = membership?.role === "OWNER" || membership?.role === "ADMIN";
-  const assignableRoles: EmployeeInvitationRole[] = membership?.role === "OWNER"
-    ? ["ADMIN", "MANAGER", "ACCOUNTANT", "INVENTORY_MANAGER", "PRODUCTION_MANAGER", "EMPLOYEE"]
-    : ["MANAGER", "ACCOUNTANT", "INVENTORY_MANAGER", "PRODUCTION_MANAGER", "EMPLOYEE"];
+  const assignableRoles = getAssignableEmployeeInvitationRoles(membership?.role);
   const [showForm, setShowForm] = useState(false);
   const [employeeToInvite, setEmployeeToInvite] = useState<Employee | null>(null);
   const [invitationRole, setInvitationRole] = useState<EmployeeInvitationRole>("EMPLOYEE");
@@ -40,8 +38,14 @@ export default function EmployeesPage() {
         ? employeesQuery.error.message
         : "";
 
-  function handleCreateEmployee(input: CreateEmployeeInput) {
-    createEmployee.mutate(input, { onSuccess: () => setShowForm(false) });
+  function handleCreateEmployee(input: CreateEmployeeInput, selectedRole: EmployeeInvitationRole) {
+    createEmployee.mutate(input, {
+      onSuccess: (employee) => {
+        setShowForm(false);
+        setInvitationRole(selectedRole);
+        setEmployeeToInvite(employee);
+      },
+    });
   }
 
   async function handleInvite(event: FormEvent<HTMLFormElement>) {
@@ -77,7 +81,7 @@ export default function EmployeesPage() {
 
       {createEmployee.isSuccess && !showForm && (
         <div className="employee-success" role="status">
-          {t("Employee registered successfully.")}
+          {t("Employee registered successfully.")} {t("Generated employee code")}: <strong>{createEmployee.data.employeeCode}</strong>
           <button onClick={() => createEmployee.reset()} aria-label={t("Dismiss success message")}>×</button>
         </div>
       )}
@@ -85,6 +89,7 @@ export default function EmployeesPage() {
 
       {showForm && (
         <EmployeeForm
+          assignableRoles={assignableRoles}
           isSubmitting={createEmployee.isPending}
           onCancel={() => setShowForm(false)}
           onSubmit={handleCreateEmployee}
@@ -95,11 +100,13 @@ export default function EmployeesPage() {
         <form className="employee-invitation-panel" onSubmit={handleInvite} aria-label={t("Invite employee") }>
           <div>
             <h2>{t("Invite employee")}</h2>
-            <p>{t("Invitation will be sent to {email}", { email: employeeToInvite.email ?? "" })}</p>
+            {employeeToInvite.email
+              ? <p>{t("Invitation will be sent to {email}", { email: employeeToInvite.email })}</p>
+              : <p>{t("Add an email address before inviting this employee.")}</p>}
           </div>
           <label>
             {t("Assigned role")}
-            <select value={invitationRole} onChange={(event) => setInvitationRole(event.target.value as EmployeeInvitationRole)} required>
+            <select aria-label={t("Assigned role")} value={invitationRole} onChange={(event) => setInvitationRole(event.target.value as EmployeeInvitationRole)} required>
               {assignableRoles.map((role) => <option key={role} value={role}>{t(role)}</option>)}
             </select>
           </label>

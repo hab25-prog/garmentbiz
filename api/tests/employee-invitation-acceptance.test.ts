@@ -44,6 +44,7 @@ function makeHarness(options: {
     employee: {
       id: candidate.employeeId,
       businessId: candidate.businessId,
+      employeeCode: "EMP-0001",
       email: options.employeeEmail === undefined ? candidate.email : options.employeeEmail,
       fullName: "Staff Member",
       userId: options.employeeUserId ?? null,
@@ -167,6 +168,7 @@ test("new invitee creates an unverified user and assigned business membership wi
   assert.equal(state.user?.email, candidate.email);
   assert.equal(state.user?.emailVerifiedAt, null);
   assert.equal(state.employee.userId, state.user?.id);
+  assert.equal(state.employee.employeeCode, "EMP-0001");
   assert.equal(state.invitation.status, "ACCEPTED");
   assert.equal(state.invitation.acceptedByMembershipId, "employee-membership-1");
   assert.equal(state.verificationRequests[0], candidate.email);
@@ -189,6 +191,7 @@ test("existing verified account keeps its password and verification state", asyn
   assert.equal(state.user?.emailVerifiedAt, existingUser.emailVerifiedAt);
   assert.equal(state.verificationRequests.length, 0);
   assert.equal(state.memberships[0]?.role, candidate.role);
+  assert.equal(state.employee.employeeCode, "EMP-0001");
 });
 
 test("existing account password mismatch does not create membership or link the employee", async () => {
