@@ -23,3 +23,12 @@ export interface CreateEmployeeInput {
   hireDate?: string;
   monthlySalary?: string;
 }
+
+export interface UpdateEmployeeInput {
+  fullName?: string;
+  email?: string | null;
+  phone?: string | null;
+  jobTitle?: string | null;
+  hireDate?: string | null;
+  monthlySalary?: string;
+}

@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { Plus, RefreshCw, Search, UserRound } from "lucide-react";
 import EmployeeForm from "../components/EmployeeForm";
+import EmployeeEditForm from "../components/EmployeeEditForm";
 import EmployeesTable from "../components/EmployeesTable";
-import { useCreateEmployee, useCreateEmployeeInvitation, useDeactivateEmployee, useEmployees } from "../hooks/useEmployees";
-import type { CreateEmployeeInput, Employee } from "../types/employee.types";
+import { useCreateEmployee, useCreateEmployeeInvitation, useDeactivateEmployee, useEmployees, useUpdateEmployee } from "../hooks/useEmployees";
+import type { CreateEmployeeInput, Employee, UpdateEmployeeInput } from "../types/employee.types";
 import "./Employees.css";
 import { useLanguage } from "../../../app/providers/LanguageProvider";
 import { useAuth } from "../../auth/context/AuthProvider";
@@ -17,6 +18,7 @@ export default function EmployeesPage() {
   const canManageEmployees = membership?.role === "OWNER" || membership?.role === "ADMIN";
   const assignableRoles = getAssignableEmployeeInvitationRoles(membership?.role);
   const [showForm, setShowForm] = useState(false);
+  const [employeeToEdit, setEmployeeToEdit] = useState<Employee | null>(null);
   const [employeeToInvite, setEmployeeToInvite] = useState<Employee | null>(null);
   const [invitationRole, setInvitationRole] = useState<EmployeeInvitationRole>("EMPLOYEE");
   const [search, setSearch] = useState("");
@@ -24,6 +26,7 @@ export default function EmployeesPage() {
   const createEmployee = useCreateEmployee();
   const createInvitation = useCreateEmployeeInvitation();
   const deactivate = useDeactivateEmployee();
+  const updateEmployee = useUpdateEmployee();
   const employees = employeesQuery.data ?? [];
 
   const filteredEmployees = employees.filter((employee) =>
@@ -73,6 +76,17 @@ export default function EmployeesPage() {
     }
   }
 
+  async function handleUpdateEmployee(updates: UpdateEmployeeInput) {
+    if (!employeeToEdit || updateEmployee.isPending) return;
+    try {
+      await updateEmployee.mutateAsync({ employeeId: employeeToEdit.id, updates });
+      setEmployeeToEdit(null);
+      toast.success(t("Employee details updated."));
+    } catch {
+      // Keep the form and entered values open so the user can correct or retry.
+    }
+  }
+
   return (
     <div className="employees-page">
       <div className="employees-heading">
@@ -84,6 +98,7 @@ export default function EmployeesPage() {
         {canManageEmployees && <button
           className="primary-button"
           onClick={() => {
+            setEmployeeToEdit(null);
             createEmployee.reset();
             setShowForm((current) => !current);
           }}>
@@ -107,6 +122,15 @@ export default function EmployeesPage() {
           onSubmit={handleCreateEmployee}
         />
       )}
+
+      {employeeToEdit && canManageEmployees && <EmployeeEditForm
+        key={employeeToEdit.id}
+        employee={employeeToEdit}
+        isSubmitting={updateEmployee.isPending}
+        errorMessage={updateEmployee.error instanceof Error ? updateEmployee.error.message : undefined}
+        onCancel={() => { setEmployeeToEdit(null); updateEmployee.reset(); }}
+        onSubmit={(updates) => { void handleUpdateEmployee(updates); }}
+      />}
 
       {employeeToInvite && (
         <form className="employee-invitation-panel" onSubmit={handleInvite} aria-label={t("Invite employee") }>
@@ -168,6 +192,7 @@ export default function EmployeesPage() {
             currentUserId={user?.id}
             deactivatingEmployeeId={deactivate.isPending ? deactivate.variables : null}
             onInvite={(employee) => { createInvitation.reset(); setInvitationRole("EMPLOYEE"); setEmployeeToInvite(employee); }}
+            onEdit={(employee) => { setShowForm(false); updateEmployee.reset(); setEmployeeToEdit(employee); }}
             onDeactivate={(employee) => { void handleDeactivate(employee); }}
           />
         {!employeesQuery.isLoading && employees.length > 0 && (

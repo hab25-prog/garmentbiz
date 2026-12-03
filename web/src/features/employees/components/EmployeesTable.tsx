@@ -1,5 +1,5 @@
 import { LocalizedText, translateCurrent } from "../../../app/providers/LanguageProvider";
-import { BriefcaseBusiness, CalendarDays, Mail, Phone, Users } from "lucide-react";
+import { BriefcaseBusiness, CalendarDays, Mail, Pencil, Phone, Users } from "lucide-react";
 import type { Employee } from "../types/employee.types";
 import { formatAppDate } from "../../../app/utils/format-app-date";
 
@@ -11,6 +11,7 @@ interface EmployeesTableProps {
   currentUserId?: string;
   deactivatingEmployeeId?: string | null;
   onInvite: (employee: Employee) => void;
+  onEdit: (employee: Employee) => void;
   onDeactivate: (employee: Employee) => void;
 }
 
@@ -28,7 +29,7 @@ function formatMonthlySalary(value: string): string {
   return `ETB ${amount.toLocaleString("en-ET", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export default function EmployeesTable({ employees, isLoading, canManage, canDeactivate, currentUserId, deactivatingEmployeeId, onInvite, onDeactivate }: EmployeesTableProps) {
+export default function EmployeesTable({ employees, isLoading, canManage, canDeactivate, currentUserId, deactivatingEmployeeId, onInvite, onEdit, onDeactivate }: EmployeesTableProps) {
   return (
     <div className="employee-table-container">
       <table className="employee-table">
@@ -78,6 +79,7 @@ export default function EmployeesTable({ employees, isLoading, canManage, canDea
               </td>
               {(canManage || canDeactivate) && <td className="employee-actions-cell">
                 {canManage && <button className="employee-invite-button" type="button" disabled={!employee.email || !employee.isActive || Boolean(employee.userId)} onClick={() => onInvite(employee)} title={!employee.email ? translateCurrent("Add an email address before inviting this employee.") : undefined}><Mail size={14} /> <LocalizedText text={"Invite"} /></button>}
+                {canManage && <button className="employee-invite-button" type="button" onClick={() => onEdit(employee)}><Pencil size={14} /> <LocalizedText text={"Edit"} /></button>}
                 {canDeactivate && employee.isActive && <button
                   className="employee-deactivate-button"
                   type="button"

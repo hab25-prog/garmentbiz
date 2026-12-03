@@ -5,7 +5,8 @@ import { Prisma } from "../generated/prisma/client.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { prisma } from "../src/database/prisma.js";
 import { createEmployeeController, updateEmployeeController } from "../src/modules/employees/employees.controller.js";
-import { createEmployee, formatEmployeeCode } from "../src/modules/employees/employees.service.js";
+import { createEmployee, formatEmployeeCode, updateEmployee } from "../src/modules/employees/employees.service.js";
+import { EmployeeInvitationError } from "../src/modules/employees/employee-invitations.service.js";
 
 function stubMethod(target: object, name: string, replacement: (...args: never[]) => unknown) {
   const original = Reflect.get(target, name);
@@ -178,6 +179,38 @@ test("employee code and role cannot be supplied or edited through employee APIs"
   const updateRole = responseHarness();
   await updateEmployeeController(request({ jobTitle: "Tailor", role: "OWNER" }, "PATCH"), updateRole.response);
   assert.equal(updateRole.state.status, 400);
+});
+
+test("employee email cannot be changed after an invitation has linked the account", async () => {
+  const calls: string[] = [];
+  const transaction = {
+    $queryRaw: async () => [{ id: "row" }],
+    membership: {
+      findFirst: async () => ({ role: "OWNER", business: { name: "Workshop" }, user: { fullName: "Owner" } }),
+    },
+    employee: {
+      findFirst: async () => ({ id: "employee-1", email: "old@example.test", userId: "linked-user" }),
+      updateMany: async () => { calls.push("employee-update"); return { count: 1 }; },
+    },
+    employeeInvitation: {
+      updateMany: async () => { calls.push("invitation-update"); return { count: 1 }; },
+    },
+  };
+  const database = {
+    $transaction: async (work: (tx: typeof transaction) => Promise<unknown>) => work(transaction),
+  } as unknown as PrismaClient;
+
+  await assert.rejects(
+    updateEmployee(
+      "business-a",
+      "employee-1",
+      { email: "new@example.test" },
+      { businessId: "business-a", membershipId: "owner-membership", userId: "owner-user" },
+      database,
+    ),
+    (error: unknown) => error instanceof EmployeeInvitationError && error.status === 409,
+  );
+  assert.deepEqual(calls, []);
 });
 
 test("employee creation rejects missing required name and maps duplicate email to conflict", async (t) => {

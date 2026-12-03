@@ -123,12 +123,18 @@ export async function updateEmployee(
         `;
         const current = await tx.employee.findFirst({
           where: { id: employeeId, businessId },
-          select: { id: true, email: true },
+          select: { id: true, email: true, userId: true },
         });
         if (!current) return null;
 
         const currentNormalizedEmail = current.email?.trim().toLowerCase() ?? null;
         const emailChanged = currentNormalizedEmail !== normalizedEmail;
+        if (emailChanged && current.userId) {
+          throw new EmployeeInvitationError(
+            "Employee email cannot be changed after the invitation is accepted. The linked account email must be changed by its user.",
+            409,
+          );
+        }
         const updated = await tx.employee.updateMany({
           where: { id: employeeId, businessId },
           data,

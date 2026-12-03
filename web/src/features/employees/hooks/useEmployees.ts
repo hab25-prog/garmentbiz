@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { employeesApi } from "../api/employees.api";
-import type { CreateEmployeeInput } from "../types/employee.types";
+import type { CreateEmployeeInput, UpdateEmployeeInput } from "../types/employee.types";
 import { createEmployeeInvitation } from "../api/employee-invitations.api";
 import type { EmployeeInvitationRole } from "../api/employee-invitations.api";
 
@@ -41,6 +41,17 @@ export function useDeactivateEmployee() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (employeeId: string) => employeesApi.deactivate(employeeId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: employeeKeys.all });
+    },
+  });
+}
+
+export function useUpdateEmployee() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { employeeId: string; updates: UpdateEmployeeInput }) =>
+      employeesApi.update(input.employeeId, input.updates),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: employeeKeys.all });
     },
