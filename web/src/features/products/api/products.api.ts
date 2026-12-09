@@ -1,5 +1,5 @@
 import { apiClient } from "../../../lib/api-client";
-import type { CreateProductInput, Product, ProductMaterialRequirement } from "../types/product.types";
+import type { CreateProductInput, Product, ProductMaterialRequirement, ProductSize } from "../types/product.types";
 import { fetchCsrfToken } from "../../auth/api/auth.api";
 
 export const productsApi = {
@@ -12,6 +12,10 @@ export const productsApi = {
   },
   getRequirements(productId: string): Promise<ProductMaterialRequirement[]> {
     return apiClient.get<ProductMaterialRequirement[]>(`/api/products/${encodeURIComponent(productId)}/material-requirements`);
+  },
+
+  getSizes(productId: string): Promise<ProductSize[]> {
+    return apiClient.get<ProductSize[]>(`/api/products/${encodeURIComponent(productId)}/sizes`);
   },
   async addRequirement(productId: string, input: { materialId: string; quantityPerUnit: string }): Promise<ProductMaterialRequirement> {
     const token = await fetchCsrfToken();

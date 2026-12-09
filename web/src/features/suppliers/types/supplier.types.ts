@@ -1,6 +1,7 @@
 export interface Supplier {
   id: string;
   businessId: string;
+  supplierCode: string;
   name: string;
   contactName: string | null;
   phone: string | null;

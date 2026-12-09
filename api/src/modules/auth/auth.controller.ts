@@ -8,12 +8,15 @@ import {
   getCurrentUser,
   getUserLanguage,
   isUserLanguage,
+  isValidRegistrationPassword,
   login,
   refresh,
   resendVerification,
   register,
+  requestRegistrationEmailCode,
   revokeRefreshToken,
   verifyEmail,
+  verifyRegistrationEmailCode,
   updateUserLanguage,
 } from "./auth.service.js";
 import {
@@ -26,7 +29,7 @@ import {
   setCsrfCookie,
   setRefreshCookie,
 } from "./auth.security.js";
-import { VERIFICATION_RESEND_GENERIC_MESSAGE } from "./auth.service.js";
+import { REGISTRATION_GENERIC_MESSAGE, VERIFICATION_RESEND_GENERIC_MESSAGE } from "./auth.service.js";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -40,8 +43,15 @@ function validateCredentials(email: unknown, password: unknown): string | undefi
   if (typeof email !== "string" || !EMAIL_PATTERN.test(email.trim()) || email.trim().length > 254) {
     return "A valid email address is required";
   }
-  if (typeof password !== "string" || password.length < 12 || password.length > 128) {
-    return "Password must be between 12 and 128 characters";
+  if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+    return "Password must be between 8 and 128 characters";
+  }
+  return undefined;
+}
+
+function validatePassword(password: unknown): string | undefined {
+  if (!isValidRegistrationPassword(password)) {
+    return "Password must be at least 8 characters and include an uppercase letter, a lowercase letter, and a number.";
   }
   return undefined;
 }
@@ -61,6 +71,9 @@ function authErrorResponse(response: Response, error: unknown, operation: string
       return response.status(403).json({ success: false, message: error.message });
     }
     if (error.code === "VERIFICATION_TOKEN_INVALID") {
+      return response.status(400).json({ success: false, message: error.message });
+    }
+    if (error.code === "REGISTRATION_EMAIL_INVALID" || error.code === "REGISTRATION_PASSWORD_INVALID" || error.code === "REGISTRATION_CODE_INVALID" || error.code === "REGISTRATION_PROOF_INVALID") {
       return response.status(400).json({ success: false, message: error.message });
     }
     if (error.code === "REFRESH_REUSED") clearRefreshCookie(response);
@@ -99,9 +112,12 @@ export async function registerController(request: Request, response: Response) {
   try {
     const body = requestBody(request);
     if (!body) return response.status(400).json({ success: false, message: "Invalid request body" });
-    const { fullName, email, password, businessName, language } = body;
-    const credentialError = validateCredentials(email, password);
-    if (credentialError) return response.status(400).json({ success: false, message: credentialError });
+    const { fullName, verificationProof, password, businessName, language } = body;
+    const passwordError = validatePassword(password);
+    if (passwordError) return response.status(400).json({ success: false, message: passwordError });
+    if (typeof verificationProof !== "string" || verificationProof.length > 128) {
+      return response.status(400).json({ success: false, message: "Verify your email before completing registration" });
+    }
     if (typeof fullName !== "string" || !fullName.trim() || fullName.trim().length > 120) {
       return response.status(400).json({ success: false, message: "Full name is required (maximum 120 characters)" });
     }
@@ -114,23 +130,55 @@ export async function registerController(request: Request, response: Response) {
 
     await register({
       fullName: fullName.trim(),
-      email: (email as string).trim().toLowerCase(),
+      verificationProof,
       password: password as string,
       businessName: businessName.trim(),
       ...(language !== undefined ? { language } : {}),
     });
     return response.status(202).json({
       success: true,
-      message: VERIFICATION_RESEND_GENERIC_MESSAGE,
+      message: REGISTRATION_GENERIC_MESSAGE,
     });
   } catch (error) {
     if (error instanceof AuthError && error.code === "EMAIL_EXISTS") {
       return response.status(202).json({
         success: true,
-        message: VERIFICATION_RESEND_GENERIC_MESSAGE,
+        message: REGISTRATION_GENERIC_MESSAGE,
       });
     }
     return authErrorResponse(response, error, "Registration");
+  }
+}
+
+export async function requestRegistrationEmailCodeController(request: Request, response: Response) {
+  const body = requestBody(request);
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (email.length > 254 || !EMAIL_PATTERN.test(email)) {
+    return response.status(400).json({ success: false, message: "A valid email address is required" });
+  }
+  try {
+    const result = await requestRegistrationEmailCode(email);
+    return response.status(202).json({
+      success: true,
+      message: REGISTRATION_GENERIC_MESSAGE,
+      data: { retryAfterSeconds: result.retryAfterSeconds },
+    });
+  } catch (error) {
+    return authErrorResponse(response, error, "Registration email verification");
+  }
+}
+
+export async function verifyRegistrationEmailCodeController(request: Request, response: Response) {
+  const body = requestBody(request);
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (email.length > 254 || !EMAIL_PATTERN.test(email) || typeof body?.code !== "string" || !/^\d{6}$/.test(body.code)) {
+    return response.status(400).json({ success: false, message: "Enter a valid email address and six-digit verification code" });
+  }
+  try {
+    const proof = await verifyRegistrationEmailCode(email, body.code);
+    return response.status(200).json({ success: true, data: proof });
+  } catch (error) {
+    return authErrorResponse(response, error, "Registration code verification");
   }
 }
 

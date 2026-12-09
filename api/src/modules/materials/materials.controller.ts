@@ -11,7 +11,7 @@ function isUniqueConstraintError(error: unknown): boolean {
 
 export async function createMaterialController(req: Request, res: Response) {
   try {
-    const { unitId, name, sku, type, description, reorderLevel } = req.body ?? {};
+    const { unitId, name, type, description, reorderLevel } = req.body ?? {};
     const businessId = assertRequestedBusiness(req, res, req.body?.businessId);
     if (!businessId) return;
     const allowedTypes: MaterialType[] = [
@@ -38,8 +38,8 @@ export async function createMaterialController(req: Request, res: Response) {
     if (reorderLevel !== undefined && (typeof reorderLevel !== "number" || !Number.isFinite(reorderLevel) || reorderLevel < 0)) {
       return res.status(400).json({ success: false, message: "Reorder level must be a non-negative number" });
     }
-    if (sku !== undefined && typeof sku !== "string") {
-      return res.status(400).json({ success: false, message: "SKU must be text" });
+    if (Object.hasOwn(req.body ?? {}, "sku")) {
+      return res.status(400).json({ success: false, message: "Material code is generated automatically" });
     }
     if (description !== undefined && typeof description !== "string") {
       return res.status(400).json({ success: false, message: "Description must be text" });
@@ -49,7 +49,6 @@ export async function createMaterialController(req: Request, res: Response) {
       businessId,
       unitId,
       name: name.trim(),
-      ...(typeof sku === "string" && sku.trim() ? { sku: sku.trim() } : {}),
       ...(typeof type === "string" ? { type: type as MaterialType } : {}),
       ...(typeof description === "string" ? { description } : {}),
       ...(typeof reorderLevel === "number" ? { reorderLevel } : {}),
@@ -62,7 +61,7 @@ export async function createMaterialController(req: Request, res: Response) {
     });
   } catch (error) {
     if (isUniqueConstraintError(error)) {
-      return res.status(409).json({ success: false, message: "A material with this SKU already exists for this business" });
+      return res.status(409).json({ success: false, message: "A material with this code already exists for this business" });
     }
     const message =
       error instanceof Error ? error.message : "Failed to create material";
@@ -119,8 +118,8 @@ export async function updateMaterialController(req: Request, res: Response) {
     if (body.unitId !== undefined && (typeof body.unitId !== "string" || !body.unitId)) {
       return res.status(400).json({ success: false, message: "A valid measurement unit is required" });
     }
-    if (body.sku !== undefined && body.sku !== null && typeof body.sku !== "string") {
-      return res.status(400).json({ success: false, message: "SKU must be text" });
+    if (Object.hasOwn(body, "sku")) {
+      return res.status(400).json({ success: false, message: "Material code cannot be changed" });
     }
     if (body.description !== undefined && body.description !== null && typeof body.description !== "string") {
       return res.status(400).json({ success: false, message: "Description must be text" });
@@ -135,7 +134,6 @@ export async function updateMaterialController(req: Request, res: Response) {
     const data = await updateMaterial(businessId, id, {
       ...(typeof body.unitId === "string" ? { unitId: body.unitId } : {}),
       ...(typeof body.name === "string" ? { name: body.name.trim() } : {}),
-      ...(typeof body.sku === "string" ? { sku: body.sku } : body.sku === null ? { sku: "" } : {}),
       ...(typeof body.description === "string" || body.description === null ? { description: body.description } : {}),
       ...(typeof body.type === "string" ? { type: body.type as MaterialType } : {}),
       ...(typeof body.reorderLevel === "number" ? { reorderLevel: body.reorderLevel } : {}),
@@ -145,7 +143,7 @@ export async function updateMaterialController(req: Request, res: Response) {
     return res.json({ success: true, data });
   } catch (error) {
     if (isUniqueConstraintError(error)) {
-      return res.status(409).json({ success: false, message: "A material with this SKU already exists for this business" });
+      return res.status(409).json({ success: false, message: "A material with this code already exists for this business" });
     }
     if (error instanceof Error && error.message === "Measurement unit not found for this business") {
       return res.status(400).json({ success: false, message: error.message });

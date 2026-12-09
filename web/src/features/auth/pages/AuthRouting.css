@@ -133,6 +133,43 @@
   margin-top: 22px;
 }
 
+.auth-registration-stage,
+.auth-registration-note,
+.auth-registration-email {
+  color: var(--auth-muted, #7b8496);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.auth-registration-email {
+  overflow-wrap: anywhere;
+  color: var(--auth-text, #172033);
+  font-weight: 600;
+}
+
+.auth-registration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.auth-secondary-button {
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--auth-border, #e8ebf1);
+  border-radius: 7px;
+  background: var(--auth-surface, #fff);
+  color: var(--auth-primary, #2563eb);
+  font: inherit;
+  cursor: pointer;
+}
+
+.auth-secondary-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .auth-field {
   display: flex;
   flex-direction: column;

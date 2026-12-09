@@ -35,9 +35,13 @@ function invoiceDb(options: { status?: string; businessId?: string; existingInvo
   const saved: Record<string, unknown>[] = [];
   let created: { id: string; businessId: string; status: string; issueDate?: Date } | null = null;
   let issueStatus = "DRAFT";
+  let invoiceSequence = 0n;
   let release = Promise.resolve();
   const tx = {
-    $queryRaw: async () => [],
+    $executeRaw: async () => 1,
+    $queryRaw: async (strings: TemplateStringsArray) => strings.join(" ").includes('UPDATE "BusinessCodeSequence"')
+      ? [{ lastValue: ++invoiceSequence }]
+      : [],
     customerOrder: { findFirst: async (args: { where: { businessId: string; id: string } }) =>
       args.where.businessId === order.businessId && args.where.id === order.id ? order : null },
     invoice: {
@@ -76,6 +80,7 @@ test("creates a DRAFT invoice with Decimal totals and order item snapshots", asy
   assert.equal(String(db.saved[0]?.discount), "0");
   assert.equal(String(db.saved[0]?.tax), "0");
   assert.equal(String(db.saved[0]?.totalAmount), "123.45");
+  assert.equal(db.saved[0]?.invoiceNo, "INV-0001");
   const itemSnapshots = (db.saved[0]?.items as { create: Array<Record<string, unknown>> }).create;
   assert.equal(itemSnapshots.length, 2);
   assert.equal(itemSnapshots[0]?.description, "Custom shirt");

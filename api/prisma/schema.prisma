@@ -35,6 +35,22 @@ enum EmployeeAuditAction {
   REACTIVATED
 }
 
+enum OrderSizingMethod {
+  STANDARD
+  CUSTOM
+}
+
+enum GarmentMeasurementUnit {
+  METER
+  CENTIMETER
+}
+
+enum OrderMaterialEstimateBasis {
+  STANDARD_SIZE_BOM
+  GENERAL_BOM
+  LEGACY_GENERAL_BOM
+}
+
 model Business {
   id        String  @id @default(cuid())
   name      String
@@ -46,46 +62,69 @@ model Business {
   timezone  String  @default("Africa/Addis_Ababa")
   isActive  Boolean @default(true)
 
-  memberships                    Membership[]
-  customers                      Customer[]
-  employees                      Employee[]
-  employeeCodeSequence           EmployeeCodeSequence?
-  employeeInvitations            EmployeeInvitation[]
-  suppliers                      Supplier[]
-  units                          UnitOfMeasure[]
-  materials                      Material[]
-  products                       Product[]
-  productMaterialRequirements    ProductMaterialRequirement[]
-  orderMaterialEstimates         OrderMaterialEstimate[]
-  orderMaterialEstimateItems     OrderMaterialEstimateItem[]
-  orderMaterialEstimateMaterials OrderMaterialEstimateMaterial[]
-  orderPricingCalculations       OrderPricingCalculation[]
-  purchases                      Purchase[]
-  stockMovements                 StockMovement[]
-  costLayers                     MaterialCostLayer[]
-  orders                         CustomerOrder[]
-  productionBatches              ProductionBatch[]
-  productionMaterialUsages       ProductionMaterialUsage[]
-  expenses                       Expense[]
-  expenseAuditLogs               ExpenseAuditLog[]
-  productionCostSheets           ProductionCostSheet[]
-  materialCostAllocations        MaterialCostAllocation[]
-  inventoryOperations            InventoryOperation[]
-  inventoryCostAllocations       InventoryCostAllocation[]
-  unitConversions                UnitConversion[]
-  invoices                       Invoice[]
-  payments                       Payment[]
-  employeeAuditLogs              EmployeeAuditLog[]
+  memberships                          Membership[]
+  customers                            Customer[]
+  employees                            Employee[]
+  codeSequences                        BusinessCodeSequence[]
+  employeeInvitations                  EmployeeInvitation[]
+  suppliers                            Supplier[]
+  units                                UnitOfMeasure[]
+  materials                            Material[]
+  products                             Product[]
+  productMaterialRequirements          ProductMaterialRequirement[]
+  productSizes                         ProductSize[]
+  productSizeMaterialRequirements      ProductSizeMaterialRequirement[]
+  orderItems                           OrderItem[]
+  orderItemSizes                       OrderItemSize[]
+  orderItemMeasurements                OrderItemMeasurement[]
+  orderMaterialEstimates               OrderMaterialEstimate[]
+  orderMaterialEstimateItems           OrderMaterialEstimateItem[]
+  orderMaterialEstimateMaterials       OrderMaterialEstimateMaterial[]
+  orderMaterialEstimateRequirements    OrderMaterialEstimateRequirement[]
+  orderPricingCalculations             OrderPricingCalculation[]
+  purchases                            Purchase[]
+  stockMovements                       StockMovement[]
+  costLayers                           MaterialCostLayer[]
+  orders                               CustomerOrder[]
+  productionBatches                    ProductionBatch[]
+  productionMaterialUsages             ProductionMaterialUsage[]
+  expenses                             Expense[]
+  expenseAuditLogs                     ExpenseAuditLog[]
+  productionCostSheets                 ProductionCostSheet[]
+  materialCostAllocations              MaterialCostAllocation[]
+  orderMaterialEstimateComponents      OrderMaterialEstimateComponent[]
+  orderMaterialEstimateMissingSizeBoms OrderMaterialEstimateMissingSizeBom[]
+  inventoryOperations                  InventoryOperation[]
+  inventoryCostAllocations             InventoryCostAllocation[]
+  unitConversions                      UnitConversion[]
+  invoices                             Invoice[]
+  payments                             Payment[]
+  employeeAuditLogs                    EmployeeAuditLog[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
-model EmployeeCodeSequence {
-  businessId String @id
-  lastValue  BigInt @default(0) @db.BigInt
+enum BusinessCodeType {
+  EMPLOYEE
+  CUSTOMER
+  SUPPLIER
+  PRODUCT
+  MATERIAL
+  PURCHASE
+  ORDER
+  INVOICE
+  PRODUCTION_BATCH
+}
+
+model BusinessCodeSequence {
+  businessId String
+  codeType   BusinessCodeType
+  lastValue  BigInt           @default(0) @db.BigInt
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@id([businessId, codeType])
 }
 
 model User {
@@ -121,6 +160,28 @@ model EmailVerificationToken {
 
   @@index([userId, expiresAt])
   @@index([expiresAt])
+}
+
+// Short-lived public OWNER-registration challenge. It is intentionally
+// independent of User so no account or business exists before email proof.
+model RegistrationEmailChallenge {
+  id                  String    @id @default(cuid())
+  email               String    @unique @db.VarChar(254)
+  codeHash            String    @db.VarChar(64)
+  codeExpiresAt       DateTime
+  failedAttempts      Int       @default(0)
+  sendWindowStartedAt DateTime
+  sendCount           Int       @default(1)
+  lastSentAt          DateTime
+  verifiedAt          DateTime?
+  proofHash           String?   @unique @db.VarChar(64)
+  proofExpiresAt      DateTime?
+  proofConsumedAt     DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([codeExpiresAt])
+  @@index([proofExpiresAt])
 }
 
 model Membership {
@@ -166,22 +227,24 @@ model Session {
 }
 
 model Customer {
-  id         String          @id @default(cuid())
-  businessId String
-  name       String
-  phone      String?
-  email      String?
-  address    String?
-  notes      String?
-  orders     CustomerOrder[]
-  invoices   Invoice[]
-  isActive   Boolean         @default(true)
+  id           String          @id @default(cuid())
+  businessId   String
+  customerCode String
+  name         String
+  phone        String?
+  email        String?
+  address      String?
+  notes        String?
+  orders       CustomerOrder[]
+  invoices     Invoice[]
+  isActive     Boolean         @default(true)
 
   business Business @relation(fields: [businessId], references: [id])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([businessId, customerCode])
   @@index([businessId, name])
   @@index([businessId, phone])
 }
@@ -370,6 +433,7 @@ model EmployeeAuditLog {
 model Supplier {
   id                  String               @id @default(cuid())
   businessId          String
+  supplierCode        String
   name                String
   contactName         String?
   phone               String?
@@ -385,6 +449,7 @@ model Supplier {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([businessId, supplierCode])
   @@index([businessId, name])
 }
 
@@ -403,6 +468,7 @@ model UnitOfMeasure {
   createdAt DateTime @default(now())
 
   @@unique([businessId, code])
+  @@unique([businessId, id])
 }
 
 model Material {
@@ -410,7 +476,7 @@ model Material {
   businessId   String
   unitId       String
   name         String
-  sku          String?
+  sku          String
   type         MaterialType @default(OTHER)
   description  String?
   reorderLevel Decimal      @default(0) @db.Decimal(14, 3)
@@ -422,6 +488,7 @@ model Material {
   productionMaterialUsages ProductionMaterialUsage[]
   inventoryOperations      InventoryOperation[]
   productRequirements      ProductMaterialRequirement[]
+  sizeProductRequirements  ProductSizeMaterialRequirement[]
   orderMaterialEstimates   OrderMaterialEstimateMaterial[]
 
   business Business      @relation(fields: [businessId], references: [id])
@@ -431,6 +498,7 @@ model Material {
   updatedAt DateTime @updatedAt
 
   @@unique([businessId, sku])
+  @@unique([businessId, id])
   @@index([businessId, name])
 }
 
@@ -438,11 +506,12 @@ model Product {
   id                         String                       @id @default(cuid())
   businessId                 String
   name                       String
-  sku                        String?
+  sku                        String
   description                String?
   category                   String?
   orderItems                 OrderItem[]
   materialRequirements       ProductMaterialRequirement[]
+  sizes                      ProductSize[]
   orderMaterialEstimateItems OrderMaterialEstimateItem[]
   basePrice                  Decimal?                     @db.Decimal(12, 2)
   isActive                   Boolean                      @default(true)
@@ -453,6 +522,7 @@ model Product {
   updatedAt DateTime @updatedAt
 
   @@unique([businessId, sku])
+  @@unique([businessId, id])
   @@index([businessId, name])
 }
 
@@ -464,14 +534,86 @@ model ProductMaterialRequirement {
   quantityPerUnit Decimal @db.Decimal(14, 3)
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  product  Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
-  material Material @relation(fields: [materialId], references: [id], onDelete: Restrict)
+  product  Product  @relation(fields: [businessId, productId], references: [businessId, id], onDelete: Restrict)
+  material Material @relation(fields: [businessId, materialId], references: [businessId, id], onDelete: Restrict)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([productId, materialId])
   @@index([businessId, productId])
+  @@index([businessId, materialId])
+}
+
+model ProductSize {
+  id              String  @id @default(cuid())
+  businessId      String
+  productId       String
+  label           String  @db.VarChar(80)
+  normalizedLabel String  @db.VarChar(80)
+  sortOrder       Int     @default(0)
+  isActive        Boolean @default(true)
+
+  business             Business                              @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  product              Product                               @relation(fields: [businessId, productId], references: [businessId, id], onDelete: Restrict)
+  materialRequirements ProductSizeMaterialRequirement[]
+  orderItemSizes       OrderItemSize[]
+  estimateComponents   OrderMaterialEstimateComponent[]
+  missingEstimateBoms  OrderMaterialEstimateMissingSizeBom[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([businessId, id])
+  @@unique([businessId, productId, id])
+  @@unique([businessId, productId, normalizedLabel])
+  @@index([businessId, productId, isActive, sortOrder])
+}
+
+// Global reference catalog. Selected entries are copied into ProductSize;
+// products do not retain a relation to a mutable global template.
+model ProductSizeTemplate {
+  id        String                     @id @default(cuid())
+  code      String                     @unique @db.VarChar(50)
+  name      String                     @db.VarChar(120)
+  sortOrder Int                        @default(0)
+  entries   ProductSizeTemplateEntry[]
+  createdAt DateTime                   @default(now())
+  updatedAt DateTime                   @updatedAt
+
+  @@index([sortOrder, code])
+}
+
+model ProductSizeTemplateEntry {
+  id              String              @id @default(cuid())
+  templateId      String
+  label           String              @db.VarChar(80)
+  normalizedLabel String              @db.VarChar(80)
+  sortOrder       Int                 @default(0)
+  template        ProductSizeTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@unique([templateId, normalizedLabel])
+  @@index([templateId, sortOrder])
+}
+
+model ProductSizeMaterialRequirement {
+  id              String  @id @default(cuid())
+  businessId      String
+  productSizeId   String
+  materialId      String
+  quantityPerUnit Decimal @db.Decimal(14, 3)
+
+  business    Business    @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  productSize ProductSize @relation(fields: [businessId, productSizeId], references: [businessId, id], onDelete: Restrict)
+  material    Material    @relation(fields: [businessId, materialId], references: [businessId, id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([productSizeId, materialId])
+  @@index([businessId, productSizeId])
   @@index([businessId, materialId])
 }
 
@@ -592,6 +734,7 @@ model InventoryOperation {
   reason                  String
   reference               String?
   operationKey            String
+  requestHash             String?                   @db.VarChar(64)
   reversesOperationId     String?
   movement                StockMovement?
   costLayer               MaterialCostLayer?
@@ -673,6 +816,7 @@ model CustomerOrder {
 }
 
 model OrderItem {
+  businessId  String
   id          String  @id @default(cuid())
   orderId     String
   productId   String
@@ -681,15 +825,71 @@ model OrderItem {
   lineTotal   Decimal @db.Decimal(14, 2)
   description String?
 
-  order             CustomerOrder               @relation(fields: [orderId], references: [id])
-  product           Product                     @relation(fields: [productId], references: [id])
+  sizingMethod OrderSizingMethod?
+
+  business          Business                    @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order             CustomerOrder               @relation(fields: [businessId, orderId], references: [businessId, id], onDelete: Restrict)
+  product           Product                     @relation(fields: [businessId, productId], references: [businessId, id], onDelete: Restrict)
   productionBatches ProductionBatch[]
   materialEstimates OrderMaterialEstimateItem[]
+  sizeQuantities    OrderItemSize[]
+  measurements      OrderItemMeasurement[]
 
   createdAt DateTime @default(now())
 
+  @@unique([businessId, id])
+  @@unique([businessId, id, productId])
+  @@unique([businessId, orderId, id])
+  @@unique([businessId, orderId, id, productId])
   @@index([orderId])
   @@index([productId])
+  @@index([businessId, orderId])
+}
+
+model OrderItemSize {
+  id                String @id @default(cuid())
+  businessId        String
+  orderItemId       String
+  productId         String
+  productSizeId     String
+  sizeLabelSnapshot String @db.VarChar(80)
+  quantity          Int
+
+  business    Business    @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  orderItem   OrderItem   @relation(fields: [businessId, orderItemId, productId], references: [businessId, id, productId], onDelete: Restrict)
+  productSize ProductSize @relation(fields: [businessId, productId, productSizeId], references: [businessId, productId, id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@unique([orderItemId, productSizeId])
+  @@index([businessId, orderItemId])
+}
+
+model OrderItemMeasurement {
+  id              String                 @id @default(cuid())
+  businessId      String
+  orderItemId     String
+  garmentNumber   Int
+  // Measurement columns are stored in centimeters; this preserves the unit selected for display.
+  measurementUnit GarmentMeasurementUnit
+  chestCm         Decimal?               @db.Decimal(5, 2)
+  waistCm         Decimal?               @db.Decimal(5, 2)
+  hipCm           Decimal?               @db.Decimal(5, 2)
+  shoulderCm      Decimal?               @db.Decimal(5, 2)
+  sleeveLengthCm  Decimal?               @db.Decimal(5, 2)
+  garmentLengthCm Decimal?               @db.Decimal(5, 2)
+  neckCm          Decimal?               @db.Decimal(5, 2)
+  inseamCm        Decimal?               @db.Decimal(5, 2)
+  thighCm         Decimal?               @db.Decimal(5, 2)
+  wristCm         Decimal?               @db.Decimal(5, 2)
+
+  business  Business  @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  orderItem OrderItem @relation(fields: [businessId, orderItemId], references: [businessId, id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@unique([orderItemId, garmentNumber])
+  @@index([businessId, orderItemId])
 }
 
 model OrderMaterialEstimate {
@@ -699,14 +899,18 @@ model OrderMaterialEstimate {
   status            OrderMaterialEstimateStatus
   totalMaterialCost Decimal?                    @db.Decimal(14, 2)
   estimatedAt       DateTime                    @default(now())
+  revision          Int
 
-  business            Business                        @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  order               CustomerOrder                   @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  items               OrderMaterialEstimateItem[]
-  materials           OrderMaterialEstimateMaterial[]
-  pricingCalculations OrderPricingCalculation[]       @relation("PricingEstimate")
+  business              Business                         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  order                 CustomerOrder                    @relation(fields: [businessId, orderId], references: [businessId, id], onDelete: Restrict)
+  items                 OrderMaterialEstimateItem[]
+  materials             OrderMaterialEstimateMaterial[]
+  calculationComponents OrderMaterialEstimateComponent[]
+  pricingCalculations   OrderPricingCalculation[]        @relation("PricingEstimate")
 
   @@unique([businessId, orderId, id], map: "OrderMaterialEstimate_businessId_orderId_id_key")
+  @@unique([businessId, id])
+  @@unique([businessId, orderId, revision])
   @@index([businessId, orderId, estimatedAt])
 }
 
@@ -732,22 +936,28 @@ model OrderPricingCalculation {
 }
 
 model OrderMaterialEstimateItem {
-  id                  String  @id @default(cuid())
-  businessId          String
-  estimateId          String
-  orderItemId         String
-  productId           String
-  productNameSnapshot String
-  orderedQuantity     Int
-  hasBom              Boolean
+  id                   String             @id @default(cuid())
+  businessId           String
+  orderId              String
+  estimateId           String
+  orderItemId          String
+  productId            String
+  productNameSnapshot  String
+  orderedQuantity      Int
+  hasBom               Boolean
+  sizingMethodSnapshot OrderSizingMethod?
 
-  business     Business                           @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  estimate     OrderMaterialEstimate              @relation(fields: [estimateId], references: [id], onDelete: Restrict)
-  orderItem    OrderItem                          @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
-  product      Product                            @relation(fields: [productId], references: [id], onDelete: Restrict)
-  requirements OrderMaterialEstimateRequirement[]
+  business              Business                              @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  estimate              OrderMaterialEstimate                 @relation(fields: [businessId, orderId, estimateId], references: [businessId, orderId, id], onDelete: Restrict)
+  orderItem             OrderItem                             @relation(fields: [businessId, orderId, orderItemId, productId], references: [businessId, orderId, id, productId], onDelete: Restrict)
+  product               Product                               @relation(fields: [businessId, productId], references: [businessId, id], onDelete: Restrict)
+  requirements          OrderMaterialEstimateRequirement[]
+  calculationComponents OrderMaterialEstimateComponent[]
+  missingSizeBoms       OrderMaterialEstimateMissingSizeBom[]
 
   @@unique([estimateId, orderItemId])
+  @@unique([businessId, estimateId, id])
+  @@unique([businessId, estimateId, id, productId])
   @@index([businessId, estimateId])
 }
 
@@ -767,29 +977,81 @@ model OrderMaterialEstimateMaterial {
   status                OrderMaterialEstimateLineStatus
   estimatedCost         Decimal?                        @db.Decimal(14, 2)
 
-  business     Business                           @relation(fields: [businessId], references: [id], onDelete: Restrict)
-  estimate     OrderMaterialEstimate              @relation(fields: [estimateId], references: [id], onDelete: Restrict)
-  material     Material                           @relation(fields: [materialId], references: [id], onDelete: Restrict)
-  baseUnit     UnitOfMeasure                      @relation(fields: [baseUnitId], references: [id], onDelete: Restrict)
-  requirements OrderMaterialEstimateRequirement[]
-  fifoLayers   OrderMaterialEstimateLayer[]
+  business              Business                           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  estimate              OrderMaterialEstimate              @relation(fields: [businessId, estimateId], references: [businessId, id], onDelete: Restrict)
+  material              Material                           @relation(fields: [businessId, materialId], references: [businessId, id], onDelete: Restrict)
+  baseUnit              UnitOfMeasure                      @relation(fields: [businessId, baseUnitId], references: [businessId, id], onDelete: Restrict)
+  requirements          OrderMaterialEstimateRequirement[]
+  fifoLayers            OrderMaterialEstimateLayer[]
+  calculationComponents OrderMaterialEstimateComponent[]
 
   @@unique([estimateId, materialId])
+  @@unique([businessId, estimateId, id])
   @@index([businessId, estimateId])
 }
 
 model OrderMaterialEstimateRequirement {
-  id                 String  @id @default(cuid())
+  id                 String   @id @default(cuid())
+  businessId         String
+  estimateId         String
   estimateItemId     String
   materialEstimateId String
-  quantityPerProduct Decimal @db.Decimal(14, 3)
-  requiredQuantity   Decimal @db.Decimal(14, 3)
+  quantityPerProduct Decimal? @db.Decimal(14, 3)
+  requiredQuantity   Decimal  @db.Decimal(14, 3)
 
-  estimateItem     OrderMaterialEstimateItem     @relation(fields: [estimateItemId], references: [id], onDelete: Restrict)
-  materialEstimate OrderMaterialEstimateMaterial @relation(fields: [materialEstimateId], references: [id], onDelete: Restrict)
+  business         Business                      @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  estimateItem     OrderMaterialEstimateItem     @relation(fields: [businessId, estimateId, estimateItemId], references: [businessId, estimateId, id], onDelete: Restrict)
+  materialEstimate OrderMaterialEstimateMaterial @relation(fields: [businessId, estimateId, materialEstimateId], references: [businessId, estimateId, id], onDelete: Restrict)
 
   @@unique([estimateItemId, materialEstimateId])
   @@index([materialEstimateId])
+  @@index([businessId, estimateId, materialEstimateId])
+}
+
+model OrderMaterialEstimateComponent {
+  id                 String                     @id @default(cuid())
+  businessId         String
+  estimateId         String
+  estimateItemId     String
+  productId          String
+  materialEstimateId String
+  productSizeId      String?
+  sizingMethod       OrderSizingMethod?
+  basis              OrderMaterialEstimateBasis
+  sizeLabelSnapshot  String?                    @db.VarChar(80)
+  garmentQuantity    Int
+  quantityPerGarment Decimal                    @db.Decimal(14, 3)
+  requiredQuantity   Decimal                    @db.Decimal(14, 3)
+
+  business         Business                      @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  estimate         OrderMaterialEstimate         @relation(fields: [businessId, estimateId], references: [businessId, id], onDelete: Restrict)
+  estimateItem     OrderMaterialEstimateItem     @relation(fields: [businessId, estimateId, estimateItemId, productId], references: [businessId, estimateId, id, productId], onDelete: Restrict)
+  materialEstimate OrderMaterialEstimateMaterial @relation(fields: [businessId, estimateId, materialEstimateId], references: [businessId, estimateId, id], onDelete: Restrict)
+  productSize      ProductSize?                  @relation(fields: [businessId, productId, productSizeId], references: [businessId, productId, id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@index([businessId, estimateId, estimateItemId])
+  @@index([businessId, estimateId, materialEstimateId])
+}
+
+model OrderMaterialEstimateMissingSizeBom {
+  id                String   @id @default(cuid())
+  businessId        String
+  estimateId        String
+  estimateItemId    String
+  productId         String
+  productSizeId     String
+  sizeLabelSnapshot String   @db.VarChar(80)
+  createdAt         DateTime @default(now())
+
+  business     Business                  @relation(fields: [businessId], references: [id], onDelete: Restrict, map: "EstimateMissingSizeBom_business_fkey")
+  estimateItem OrderMaterialEstimateItem @relation(fields: [businessId, estimateId, estimateItemId, productId], references: [businessId, estimateId, id, productId], onDelete: Restrict, map: "EstimateMissingSizeBom_item_fkey")
+  productSize  ProductSize               @relation(fields: [businessId, productId, productSizeId], references: [businessId, productId, id], onDelete: Restrict, map: "EstimateMissingSizeBom_size_fkey")
+
+  @@unique([estimateItemId, productSizeId], map: "EstimateMissingSizeBom_item_size_key")
+  @@index([businessId, estimateId, estimateItemId], map: "EstimateMissingSizeBom_est_item_idx")
+  @@index([businessId, productId, productSizeId], map: "EstimateMissingSizeBom_size_idx")
 }
 
 model OrderMaterialEstimateLayer {

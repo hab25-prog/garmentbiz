@@ -1,5 +1,6 @@
 import { Prisma } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
+import { nextBusinessCode } from "../business-codes/business-codes.service.js";
 
 const D = Prisma.Decimal;
 
@@ -103,7 +104,7 @@ export async function createOrderInvoice(businessId: string, orderId: string) {
         const discount = new D(0);
         const tax = new D(0);
         const totalAmount = subtotal.sub(discount);
-        const invoiceNo = `INV-${order.orderNo}`;
+        const invoiceNo = await nextBusinessCode(tx, businessId, "INVOICE", "INV");
 
         return tx.invoice.create({
           data: {

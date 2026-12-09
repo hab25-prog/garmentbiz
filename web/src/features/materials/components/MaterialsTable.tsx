@@ -23,7 +23,7 @@ export default function MaterialsTable({
         <thead>
           <tr>
             <th><LocalizedText text={"Material"} /></th>
-            <th><LocalizedText text={"SKU"} /></th>
+            <th><LocalizedText text={"Material code"} /></th>
             <th><LocalizedText text={"Type"} /></th>
             <th><LocalizedText text={"Available Stock"} /></th>
             <th><LocalizedText text={"Reorder Level"} /></th>

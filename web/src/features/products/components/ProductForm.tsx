@@ -11,7 +11,6 @@ interface ProductFormProps {
 export default function ProductForm({ onSubmit, isSubmitting, onCancel }: ProductFormProps) {
   const [form, setForm] = useState<CreateProductInput>({
     name: "",
-    sku: "",
     description: "",
     category: "",
     basePrice: "",
@@ -33,7 +32,6 @@ export default function ProductForm({ onSubmit, isSubmitting, onCancel }: Produc
 
     onSubmit({
       name: form.name.trim(),
-      ...(form.sku?.trim() ? { sku: form.sku.trim() } : {}),
       ...(form.description?.trim() ? { description: form.description.trim() } : {}),
       ...(form.category?.trim() ? { category: form.category.trim() } : {}),
       ...(price ? { basePrice: price } : {}),
@@ -53,9 +51,7 @@ export default function ProductForm({ onSubmit, isSubmitting, onCancel }: Produc
           <LocalizedText text={"\n          Product name "} /><span aria-hidden="true">*</span>
           <input autoFocus required value={form.name} onChange={(event) => updateField("name", event.target.value)} placeholder={translateCurrent("e.g. Cotton T-shirt")} />
         </label>
-        <label>
-          <LocalizedText text={"\n          SKU\n          "} /><input value={form.sku} onChange={(event) => updateField("sku", event.target.value)} placeholder={translateCurrent("e.g. TSH-COT-001")} />
-        </label>
+        <p className="product-full-width product-generated-code-note"><LocalizedText text={"Product code is generated automatically"} /></p>
         <label>
           <LocalizedText text={"\n          Category\n          "} /><input value={form.category} onChange={(event) => updateField("category", event.target.value)} placeholder={translateCurrent("e.g. T-shirts, Uniforms")} />
         </label>

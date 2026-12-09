@@ -1,5 +1,6 @@
 import { Prisma } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
+import { nextBusinessCode } from "../business-codes/business-codes.service.js";
 
 const D = Prisma.Decimal;
 
@@ -22,24 +23,21 @@ export interface CreateCustomerInput {
 }
 
 export async function createCustomer(input: CreateCustomerInput) {
-  const business = await prisma.business.findUnique({
-    where: { id: input.businessId },
-    select: { id: true },
-  });
-
-  if (!business) {
-    throw new Error("Business not found");
-  }
-
-  return prisma.customer.create({
-    data: {
-      businessId: input.businessId,
-      name: input.name,
-      ...(input.phone !== undefined ? { phone: input.phone } : {}),
-      ...(input.email !== undefined ? { email: input.email } : {}),
-      ...(input.address !== undefined ? { address: input.address } : {}),
-      ...(input.notes !== undefined ? { notes: input.notes } : {}),
-    },
+  return prisma.$transaction(async (tx) => {
+    const business = await tx.business.findUnique({ where: { id: input.businessId }, select: { id: true } });
+    if (!business) throw new Error("Business not found");
+    const customerCode = await nextBusinessCode(tx, input.businessId, "CUSTOMER", "CUS");
+    return tx.customer.create({
+      data: {
+        businessId: input.businessId,
+        customerCode,
+        name: input.name,
+        ...(input.phone !== undefined ? { phone: input.phone } : {}),
+        ...(input.email !== undefined ? { email: input.email } : {}),
+        ...(input.address !== undefined ? { address: input.address } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+      },
+    });
   });
 }
 

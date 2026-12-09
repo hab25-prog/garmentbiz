@@ -9,7 +9,7 @@ export type MaterialType =
 export interface Material {
   id: string;
   name: string;
-  sku: string | null;
+  sku: string;
   type: MaterialType;
   description: string | null;
   reorderLevel: string;
@@ -32,7 +32,6 @@ export interface UnitOfMeasure {
 export interface CreateMaterialInput {
   unitId: string;
   name: string;
-  sku?: string;
   type: MaterialType;
   reorderLevel: number;
   description?: string;

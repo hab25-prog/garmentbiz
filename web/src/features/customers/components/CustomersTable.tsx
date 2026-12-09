@@ -1,17 +1,19 @@
 import { LocalizedText, translateCurrent } from "../../../app/providers/LanguageProvider";
-import { Mail, MapPin, Phone, Users } from "lucide-react";
+import { Mail, MapPin, Phone, ShoppingCart, Users } from "lucide-react";
 import type { Customer } from "../types/customer.types";
 
 interface CustomersTableProps {
   customers: Customer[];
   isLoading: boolean;
   onViewReceivables: (customer: Customer) => void;
+  onCreateOrder: (customer: Customer) => void;
 }
 
 export default function CustomersTable({
   customers,
   isLoading,
   onViewReceivables,
+  onCreateOrder,
 }: CustomersTableProps) {
   return (
     <div className="customer-table-container">
@@ -19,22 +21,24 @@ export default function CustomersTable({
         <thead>
           <tr>
             <th><LocalizedText text={"Customer"} /></th>
+            <th><LocalizedText text={"Customer code"} /></th>
             <th><LocalizedText text={"Phone"} /></th>
             <th><LocalizedText text={"Email"} /></th>
             <th><LocalizedText text={"Address"} /></th>
             <th><LocalizedText text={"Status"} /></th>
             <th><LocalizedText text={"Receivables"} /></th>
+            <th><LocalizedText text={"Orders"} /></th>
           </tr>
         </thead>
         <tbody>
           {isLoading ? (
             <tr>
-              <td colSpan={6} className="customer-table-message" role="status">
+              <td colSpan={8} className="customer-table-message" role="status">
                 <LocalizedText text={"\n                Loading customers...\n              "} /></td>
             </tr>
           ) : customers.length === 0 ? (
             <tr>
-              <td colSpan={6} className="customer-table-message">
+              <td colSpan={8} className="customer-table-message">
                 <div className="customer-empty-icon"><Users size={21} /></div>
                 <strong><LocalizedText text={"No customers found"} /></strong>
                 <span><LocalizedText text={"Try another search or add a customer to get started."} /></span>
@@ -51,6 +55,7 @@ export default function CustomersTable({
                     <strong>{customer.name}</strong>
                   </div>
                 </td>
+                <td>{customer.customerCode}</td>
                 <td>
                   {customer.phone ? (
                     <span className="customer-contact"><Phone size={14} />{customer.phone}</span>
@@ -74,6 +79,16 @@ export default function CustomersTable({
                 <td>
                   <button className="customer-receivables-button" type="button" onClick={() => onViewReceivables(customer)}>
                     <LocalizedText text={"\n                    View receivables\n                  "} /></button>
+                </td>
+                <td>
+                  {customer.isActive ? (
+                    <button className="customer-create-order-button" type="button" onClick={() => onCreateOrder(customer)}>
+                      <ShoppingCart size={14} aria-hidden="true" />
+                      <LocalizedText text={"Create order"} />
+                    </button>
+                  ) : (
+                    <span className="customer-muted"><LocalizedText text={"Active customers only"} /></span>
+                  )}
                 </td>
               </tr>
             ))

@@ -1,6 +1,7 @@
 export interface Customer {
   id: string;
   businessId: string;
+  customerCode: string;
   name: string;
   phone: string | null;
   email: string | null;

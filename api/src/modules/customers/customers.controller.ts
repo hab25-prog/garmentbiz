@@ -7,6 +7,9 @@ const optionalStringFields = ["phone", "email", "address", "notes"] as const;
 
 export async function createCustomerController(req: Request, res: Response) {
   try {
+    if (Object.hasOwn(req.body ?? {}, "customerCode")) {
+      return res.status(400).json({ success: false, message: "Customer code is generated automatically" });
+    }
     const { name, phone, email, address, notes } = req.body ?? {};
     const businessId = assertRequestedBusiness(req, res, req.body?.businessId);
     if (!businessId) return;

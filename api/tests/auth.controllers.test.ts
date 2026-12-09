@@ -7,14 +7,14 @@ import {
   getCsrfTokenController,
   loginController,
   registerController,
+  requestRegistrationEmailCodeController,
+  verifyRegistrationEmailCodeController,
   resendVerificationController,
   verifyEmailController,
 } from "../src/modules/auth/auth.controller.js";
 import { requireCsrf } from "../src/middleware/auth.middleware.js";
 import authRoutes from "../src/modules/auth/auth.routes.js";
-import { DEFAULT_MEASUREMENT_UNITS } from "../src/modules/units/units.service.js";
-import { verificationEmailDelivery } from "../src/modules/auth/email.service.js";
-import { verificationRateLimit, verificationResendRateLimit } from "../src/modules/auth/auth.rate-limit.js";
+import { registrationEmailCodeRateLimit, registrationEmailRequestRateLimit, verificationRateLimit, verificationResendRateLimit } from "../src/modules/auth/auth.rate-limit.js";
 
 function request(body: unknown, origin = "http://localhost:5173", query: Record<string, unknown> = {}): Request {
   return {
@@ -80,8 +80,8 @@ test("registration accepts only the supported language values", async () => {
   const { res, state } = response();
   await registerController(request({
     fullName: "Language Test",
-    email: "language@example.test",
-    password: "valid registration test password",
+    verificationProof: "A".repeat(43),
+    password: "Valid registration test password1",
     businessName: "Language Workshop",
     language: "fr",
   }), res);
@@ -94,19 +94,22 @@ test("duplicate registration returns a generic response without saying the email
     throw new Prisma.PrismaClientKnownRequestError("Unique constraint", {
       code: "P2002",
       clientVersion: "test",
+      meta: { modelName: "User", target: ["email"] },
     });
   }) as never);
+  const restoreChallenge = stubMethod(prisma.registrationEmailChallenge, "updateMany", (async () => ({ count: 1 })) as never);
   t.after(restore);
+  t.after(restoreChallenge);
   const { res, state } = response();
   await registerController(request({
     fullName: "Test User",
-    email: "known@example.test",
-    password: "long enough test password",
+    verificationProof: "A".repeat(43),
+    password: "Long enough test password1",
     businessName: "Test Workshop",
   }), res);
 
   assert.equal(state.statusCode, 202);
-  assert.equal((state.body as { message: string }).message, "If the address is eligible, verification instructions will be sent. If you do not receive them, you can request another email.");
+  assert.equal((state.body as { message: string }).message, "If registration can be completed for that address, you can continue after entering the code sent by email.");
   assert.equal(JSON.stringify(state.body).toLowerCase().includes("already exists"), false);
   assert.deepEqual(state.headers, []);
 });
@@ -134,6 +137,8 @@ test("verification endpoints are CSRF protected and rate limited", () => {
   for (const [path, limiter, controller] of [
     ["/verify-email", verificationRateLimit, verifyEmailController],
     ["/resend-verification", verificationResendRateLimit, resendVerificationController],
+    ["/registration-email", registrationEmailRequestRateLimit, requestRegistrationEmailCodeController],
+    ["/registration-email/verify", registrationEmailCodeRateLimit, verifyRegistrationEmailCodeController],
   ] as const) {
     const route = routes.find((item) => item.path === path && item.methods.post);
     assert.ok(route);
@@ -169,8 +174,7 @@ test("resend response is generic when no matching account exists", async (t) => 
   });
 });
 
-test("POST /api/auth/register provisions default units and verification record without issuing a session", async (t) => {
-
+test("registration routes require CSRF and reject completion without an email proof", async (t) => {
   const routes = (authRoutes as unknown as {
     stack: Array<{ route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: unknown }> } }>;
   }).stack.flatMap((layer) => layer.route ? [layer.route] : []);
@@ -179,87 +183,28 @@ test("POST /api/auth/register provisions default units and verification record w
   assert.ok(registerRoute.stack.some((layer) => layer.handle === requireCsrf));
   assert.ok(registerRoute.stack.some((layer) => layer.handle === registerController));
 
-  const persistedUnits: Array<{ businessId: string; name: string; code: string }> = [];
-  let registrationIndex = 0;
-  let sessionCreated = false;
-  let verificationTokenCreated = false;
-  const restoreEmail = stubMethod(verificationEmailDelivery, "send", (async () => undefined) as never);
-  const restoreTransaction = stubMethod(prisma, "$transaction", (async (callback: (transaction: unknown) => Promise<unknown>) => {
-    const index = ++registrationIndex;
-    const businessId = `registered-business-${index}`;
-    const userId = `registered-user-${index}`;
-    const membershipId = `registered-membership-${index}`;
-    const transaction = {
-      user: { create: async () => ({ id: userId }) },
-      business: { create: async () => ({ id: businessId }) },
-      unitOfMeasure: {
-        findMany: async ({ where }: { where: { businessId: string } }) => persistedUnits.filter((unit) => unit.businessId === where.businessId),
-        createMany: async (args: { data: Array<{ businessId: string; name: string; code: string }>; skipDuplicates: boolean }) => {
-          assert.equal(args.skipDuplicates, true);
-          assert.ok(args.data.every((unit) => unit.businessId === businessId));
-          persistedUnits.push(...args.data);
-          return { count: args.data.length };
-        },
-      },
-      membership: { create: async () => ({ id: membershipId }) },
-      session: { create: async () => { sessionCreated = true; return { id: `session-${index}` }; } },
-      emailVerificationToken: { create: async (args: { data: { tokenHash: string } }) => {
-        verificationTokenCreated = true;
-        assert.match(args.data.tokenHash, /^[a-f0-9]{64}$/);
-        return { id: `verification-${index}` };
-      } },
-    };
-    return callback(transaction);
-  }) as never);
-  t.after(restoreEmail);
-  t.after(restoreTransaction);
-
-  for (let index = 1; index <= 2; index += 1) {
-    const { res, state } = response();
-    await registerController(request({
-      fullName: "Test Owner",
-      email: `owner-${index}@example.test`,
-      password: "valid registration test password",
-      businessName: `Workshop ${index}`,
-    }), res);
-    assert.equal(state.statusCode, 202);
-    assert.deepEqual(state.headers, []);
-    assert.equal((state.body as { data?: unknown }).data, undefined);
-  }
-
-  assert.equal(persistedUnits.length, DEFAULT_MEASUREMENT_UNITS.length * 2);
-  assert.equal(verificationTokenCreated, true);
-  assert.equal(sessionCreated, false);
-  for (const businessId of ["registered-business-1", "registered-business-2"]) {
-    const units = persistedUnits.filter((unit) => unit.businessId === businessId);
-    assert.deepEqual(units.map(({ name, code }) => ({ name, code })), DEFAULT_MEASUREMENT_UNITS);
-  }
-});
-
-test("registration returns failure if default-unit creation fails inside the transaction", async (t) => {
-
-  let sessionCreated = false;
-  const restore = stubMethod(prisma, "$transaction", (async (callback: (transaction: unknown) => Promise<unknown>) => callback({
-    user: { create: async () => ({ id: "user-failure" }) },
-    business: { create: async () => ({ id: "business-failure" }) },
-    unitOfMeasure: {
-      findMany: async () => [],
-      createMany: async () => { throw new Error("unit insert failed"); },
-    },
-    membership: { create: async () => ({ id: "membership-failure" }) },
-    session: { create: async () => { sessionCreated = true; return { id: "session-failure" }; } },
-  })) as never);
+  let transactionCalled = false;
+  const restore = stubMethod(prisma, "$transaction", (async () => { transactionCalled = true; }) as never);
   t.after(restore);
-
   const { res, state } = response();
   await registerController(request({
     fullName: "Test Owner",
-    email: "failure@example.test",
-    password: "valid registration test password",
-    businessName: "Workshop Failure",
+    email: "owner@example.test",
+    password: "Valid registration test password1",
+    businessName: "Workshop",
   }), res);
+  assert.equal(state.statusCode, 400);
+  assert.equal(transactionCalled, false);
+  assert.equal(state.headers.length, 0);
+});
 
-  assert.equal(state.statusCode, 500);
-  assert.equal((state.body as { success: boolean }).success, false);
-  assert.equal(sessionCreated, false);
+test("pre-registration code controllers validate input before service or database work", async () => {
+  const invalidEmail = response();
+  await requestRegistrationEmailCodeController(request({ email: "bad-domain" }), invalidEmail.res);
+  assert.equal(invalidEmail.state.statusCode, 400);
+
+  const invalidCode = response();
+  await verifyRegistrationEmailCodeController(request({ email: "owner@example.test", code: "123" }), invalidCode.res);
+  assert.equal(invalidCode.state.statusCode, 400);
+  assert.equal((invalidCode.state.body as { success: boolean }).success, false);
 });

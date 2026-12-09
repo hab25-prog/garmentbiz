@@ -7,6 +7,8 @@ type Tx = Prisma.TransactionClient;
 const estimateInclude: Prisma.OrderMaterialEstimateInclude = {
   items: {
     include: {
+      calculationComponents: { orderBy: [{ basis: "asc" }, { sizeLabelSnapshot: "asc" }] },
+      missingSizeBoms: { orderBy: { sizeLabelSnapshot: "asc" } },
       requirements: {
         include: {
           materialEstimate: {
@@ -38,11 +40,12 @@ export async function getOrderMaterialEstimates(businessId: string, orderId: str
       id: true,
       orderId: true,
       status: true,
+      revision: true,
       totalMaterialCost: true,
       estimatedAt: true,
       _count: { select: { items: true, materials: true } },
     },
-    orderBy: [{ estimatedAt: "desc" }, { id: "desc" }],
+    orderBy: { revision: "desc" },
   });
 }
 
@@ -65,9 +68,60 @@ interface RequirementSource {
 }
 
 interface UsageInput {
+  materialId: string;
+  estimateItemOrderItemId: string;
   estimateItemId: string;
-  quantityPerProduct: Prisma.Decimal;
+  quantityPerProduct: Prisma.Decimal | null;
   requiredQuantity: Prisma.Decimal;
+}
+
+interface ComponentInput {
+  estimateItemOrderItemId: string;
+  productId: string;
+  materialId: string;
+  productSizeId: string | null;
+  sizingMethod: "STANDARD" | "CUSTOM" | null;
+  basis: "STANDARD_SIZE_BOM" | "GENERAL_BOM" | "LEGACY_GENERAL_BOM";
+  sizeLabelSnapshot: string | null;
+  garmentQuantity: number;
+  quantityPerGarment: Prisma.Decimal;
+  requiredQuantity: Prisma.Decimal;
+}
+
+interface MissingSizeBomInput {
+  estimateItemOrderItemId: string;
+  productId: string;
+  productSizeId: string;
+  sizeLabelSnapshot: string;
+}
+
+interface EstimateItemInput {
+  businessId: string;
+  orderItemId: string;
+  productId: string;
+  productNameSnapshot: string;
+  orderedQuantity: number;
+  hasBom: boolean;
+  sizingMethodSnapshot: "STANDARD" | "CUSTOM" | null;
+}
+
+function addUsage(
+  byMaterial: Map<string, UsageInput[]>,
+  usage: UsageInput,
+) {
+  const usages = byMaterial.get(usage.materialId) ?? [];
+  const existing = usages.find((entry) => entry.estimateItemOrderItemId === usage.estimateItemOrderItemId);
+  if (existing) {
+    existing.requiredQuantity = existing.requiredQuantity.add(usage.requiredQuantity);
+    if (existing.quantityPerProduct === null || usage.quantityPerProduct === null) {
+      existing.quantityPerProduct = null;
+    } else if (!existing.quantityPerProduct.equals(usage.quantityPerProduct)) {
+      existing.quantityPerProduct = null;
+    }
+    return;
+  }
+  usages.push(usage);
+  byMaterial.set(usage.materialId, usages);
 }
 
 function retryable(error: unknown): boolean {
@@ -86,22 +140,63 @@ export async function createOrderMaterialEstimate(businessId: string, orderId: s
         await tx.$queryRaw`SELECT "id" FROM "CustomerOrder" WHERE "id" = ${orderId} AND "businessId" = ${businessId} FOR UPDATE`;
         const order = await tx.customerOrder.findFirst({
           where: { id: orderId, businessId },
-          include: { items: { include: { product: true } } },
+          include: { items: { include: { product: true, sizeQuantities: { orderBy: { id: "asc" } } } } },
         });
         if (!order) return null;
+
+        // The order row is locked above, so revisions for this order are allocated serially.
+        const latestRevision = await tx.orderMaterialEstimate.findFirst({
+          where: { businessId, orderId },
+          orderBy: { revision: "desc" },
+          select: { revision: true },
+        });
+        const revision = (latestRevision?.revision ?? 0) + 1;
 
         const productIds = [...new Set(order.items.map((item) => item.productId))];
         if (order.items.some((item) => item.product.businessId !== businessId)) {
           throw new Error("Order contains product data outside this business");
         }
 
-        const initialBom = productIds.length
-          ? await tx.productMaterialRequirement.findMany({
-              where: { businessId, productId: { in: productIds }, product: { businessId } },
-              select: { id: true, productId: true, materialId: true, quantityPerUnit: true },
+        const generalProductIds = [...new Set(order.items
+          .filter((item) => item.sizingMethod !== "STANDARD")
+          .map((item) => item.productId))];
+        const selectedSizes = order.items.flatMap((item) => item.sizingMethod === "STANDARD"
+          ? item.sizeQuantities.map((size) => ({ ...size, orderItemId: item.id, productId: item.productId }))
+          : []);
+        const selectedSizeIds = [...new Set(selectedSizes.map((size) => size.productSizeId))].sort();
+        const selectedSizeRows = selectedSizeIds.length
+          ? await tx.productSize.findMany({
+              where: { businessId, id: { in: selectedSizeIds } },
+              select: { id: true, productId: true },
             })
           : [];
-        const materialIds = [...new Set(initialBom.map((row) => row.materialId))].sort();
+        const selectedSizeById = new Map(selectedSizeRows.map((size) => [size.id, size]));
+        for (const selectedSize of selectedSizes) {
+          const size = selectedSizeById.get(selectedSize.productSizeId);
+          if (!size || size.productId !== selectedSize.productId) {
+            throw new Error("Order contains a product size outside this business or product");
+          }
+        }
+
+        const [initialGeneralBom, initialSizeBom] = await Promise.all([
+          generalProductIds.length
+            ? tx.productMaterialRequirement.findMany({
+                where: { businessId, productId: { in: generalProductIds }, product: { businessId } },
+                select: { id: true, productId: true, materialId: true, quantityPerUnit: true },
+              })
+            : Promise.resolve([] as RequirementSource[]),
+          selectedSizeIds.length
+            ? tx.productSizeMaterialRequirement.findMany({
+                where: { businessId, productSizeId: { in: selectedSizeIds } },
+                select: { id: true, businessId: true, productSizeId: true, materialId: true, quantityPerUnit: true },
+                orderBy: [{ productSizeId: "asc" }, { materialId: "asc" }],
+              })
+            : Promise.resolve([] as Array<{ id: string; businessId: string; productSizeId: string; materialId: string; quantityPerUnit: Prisma.Decimal }>),
+        ]);
+        const materialIds = [...new Set([
+          ...initialGeneralBom.map((row) => row.materialId),
+          ...initialSizeBom.map((row) => row.materialId),
+        ])].sort();
 
         // Inventory mutations lock these same material rows. Holding the locks gives the estimate
         // a stable movement/layer snapshot while it calculates, without changing either record.
@@ -109,13 +204,21 @@ export async function createOrderMaterialEstimate(businessId: string, orderId: s
           await tx.$queryRaw`SELECT "id" FROM "Material" WHERE "id" = ${materialId} AND "businessId" = ${businessId} FOR UPDATE`;
         }
 
-        const [bom, materials] = await Promise.all([
-          productIds.length
+        const [bom, sizeBom, materials] = await Promise.all([
+          generalProductIds.length
             ? tx.productMaterialRequirement.findMany({
-                where: { businessId, productId: { in: productIds }, product: { businessId } },
+                where: { businessId, productId: { in: generalProductIds }, product: { businessId } },
                 select: { id: true, productId: true, materialId: true, quantityPerUnit: true },
+                orderBy: [{ productId: "asc" }, { materialId: "asc" }],
               })
             : Promise.resolve([] as RequirementSource[]),
+          selectedSizeIds.length
+            ? tx.productSizeMaterialRequirement.findMany({
+                where: { businessId, productSizeId: { in: selectedSizeIds } },
+                select: { id: true, businessId: true, productSizeId: true, materialId: true, quantityPerUnit: true },
+                orderBy: [{ productSizeId: "asc" }, { materialId: "asc" }],
+              })
+            : Promise.resolve([] as Array<{ id: string; businessId: string; productSizeId: string; materialId: string; quantityPerUnit: Prisma.Decimal }>),
           materialIds.length
             ? tx.material.findMany({
                 where: { businessId, id: { in: materialIds } },
@@ -123,11 +226,11 @@ export async function createOrderMaterialEstimate(businessId: string, orderId: s
               })
             : Promise.resolve([]),
         ]);
-        if (bom.some((row) => !materialIds.includes(row.materialId))) {
+        if ([...bom, ...sizeBom].some((row) => !materialIds.includes(row.materialId))) {
           throw new Error("Product material requirements changed during estimation; please retry");
         }
         const materialById = new Map(materials.map((material) => [material.id, material]));
-        if (bom.some((row) => !materialById.has(row.materialId))) {
+        if ([...bom, ...sizeBom].some((row) => !materialById.has(row.materialId))) {
           throw new Error("Product material configuration is invalid for this business");
         }
         if (materials.some((material) => material.unit.businessId !== businessId)) {
@@ -141,26 +244,99 @@ export async function createOrderMaterialEstimate(businessId: string, orderId: s
           bomByProduct.set(requirement.productId, requirements);
         }
 
-        const itemData = order.items.map((item) => ({
+        const sizeBomBySize = new Map<string, RequirementSource[]>();
+        for (const requirement of sizeBom) {
+          const size = selectedSizeById.get(requirement.productSizeId);
+          if (!size || requirement.businessId !== businessId) {
+            throw new Error("Product size material configuration is invalid for this business");
+          }
+          const requirements = sizeBomBySize.get(requirement.productSizeId) ?? [];
+          requirements.push({ ...requirement, productId: size.productId });
+          sizeBomBySize.set(requirement.productSizeId, requirements);
+        }
+
+        const missingSizeBoms: MissingSizeBomInput[] = [];
+        const itemData: EstimateItemInput[] = order.items.map((item) => ({
           businessId,
           orderItemId: item.id,
           productId: item.productId,
           productNameSnapshot: item.product.name,
           orderedQuantity: item.quantity,
-          hasBom: (bomByProduct.get(item.productId)?.length ?? 0) > 0,
+          hasBom: true,
+          sizingMethodSnapshot: item.sizingMethod ?? null,
         }));
 
         const requiredByMaterial = new Map<string, UsageInput[]>();
-        for (const item of order.items) {
-          for (const requirement of bomByProduct.get(item.productId) ?? []) {
-            const requiredQuantity = requirement.quantityPerUnit.mul(item.quantity);
-            const usages = requiredByMaterial.get(requirement.materialId) ?? [];
-            usages.push({
-              estimateItemId: item.id,
-              quantityPerProduct: requirement.quantityPerUnit,
-              requiredQuantity,
-            });
-            requiredByMaterial.set(requirement.materialId, usages);
+        const calculationComponents: ComponentInput[] = [];
+        for (let itemIndex = 0; itemIndex < order.items.length; itemIndex += 1) {
+          const item = order.items[itemIndex]!;
+          const estimateItem = itemData[itemIndex]!;
+          if (item.sizingMethod === "STANDARD") {
+            if (item.sizeQuantities.length === 0) estimateItem.hasBom = false;
+            for (const selectedSize of item.sizeQuantities) {
+              const requirements = sizeBomBySize.get(selectedSize.productSizeId) ?? [];
+              if (requirements.length === 0) {
+                estimateItem.hasBom = false;
+                missingSizeBoms.push({
+                  estimateItemOrderItemId: item.id,
+                  productId: item.productId,
+                  productSizeId: selectedSize.productSizeId,
+                  sizeLabelSnapshot: selectedSize.sizeLabelSnapshot,
+                });
+                continue;
+              }
+              for (const requirement of requirements) {
+                if (requirement.productId !== item.productId) {
+                  throw new Error("Product size material configuration does not match this order item");
+                }
+                const requiredQuantity = requirement.quantityPerUnit.mul(selectedSize.quantity);
+                calculationComponents.push({
+                  estimateItemOrderItemId: item.id,
+                  productId: item.productId,
+                  materialId: requirement.materialId,
+                  productSizeId: selectedSize.productSizeId,
+                  sizingMethod: "STANDARD",
+                  basis: "STANDARD_SIZE_BOM",
+                  sizeLabelSnapshot: selectedSize.sizeLabelSnapshot,
+                  garmentQuantity: selectedSize.quantity,
+                  quantityPerGarment: requirement.quantityPerUnit,
+                  requiredQuantity,
+                });
+                addUsage(requiredByMaterial, {
+                  materialId: requirement.materialId,
+                  estimateItemOrderItemId: item.id,
+                  estimateItemId: item.id,
+                  quantityPerProduct: null,
+                  requiredQuantity,
+                });
+              }
+            }
+          } else {
+            const basis = item.sizingMethod === "CUSTOM" ? "GENERAL_BOM" : "LEGACY_GENERAL_BOM";
+            const requirements = bomByProduct.get(item.productId) ?? [];
+            if (requirements.length === 0) estimateItem.hasBom = false;
+            for (const requirement of requirements) {
+              const requiredQuantity = requirement.quantityPerUnit.mul(item.quantity);
+              calculationComponents.push({
+                estimateItemOrderItemId: item.id,
+                productId: item.productId,
+                materialId: requirement.materialId,
+                productSizeId: null,
+                sizingMethod: item.sizingMethod,
+                basis,
+                sizeLabelSnapshot: null,
+                garmentQuantity: item.quantity,
+                quantityPerGarment: requirement.quantityPerUnit,
+                requiredQuantity,
+              });
+              addUsage(requiredByMaterial, {
+                materialId: requirement.materialId,
+                estimateItemOrderItemId: item.id,
+                estimateItemId: item.id,
+                quantityPerProduct: requirement.quantityPerUnit,
+                requiredQuantity,
+              });
+            }
           }
         }
 
@@ -263,6 +439,7 @@ export async function createOrderMaterialEstimate(businessId: string, orderId: s
             orderId,
             status: complete ? "COMPLETE" : "INCOMPLETE",
             totalMaterialCost,
+            revision,
           },
         });
 
@@ -271,10 +448,34 @@ export async function createOrderMaterialEstimate(businessId: string, orderId: s
           const orderItem = order.items[index]!;
           const item = itemData[index]!;
           const created = await tx.orderMaterialEstimateItem.create({
-            data: { estimateId: estimate.id, ...item },
+            data: { estimateId: estimate.id, orderId, ...item },
             select: { id: true },
           });
           estimateItemIds.set(orderItem.id, created.id);
+        }
+
+        if (missingSizeBoms.length) {
+          await tx.orderMaterialEstimateMissingSizeBom.createMany({
+            data: missingSizeBoms.map((missing) => {
+              const estimateItemId = estimateItemIds.get(missing.estimateItemOrderItemId);
+              if (!estimateItemId) throw new Error("Order item changed during estimation; please retry");
+              return {
+                businessId,
+                estimateId: estimate.id,
+                estimateItemId,
+                productId: missing.productId,
+                productSizeId: missing.productSizeId,
+                sizeLabelSnapshot: missing.sizeLabelSnapshot,
+              };
+            }),
+          });
+        }
+
+        const componentsByMaterial = new Map<string, ComponentInput[]>();
+        for (const component of calculationComponents) {
+          const components = componentsByMaterial.get(component.materialId) ?? [];
+          components.push(component);
+          componentsByMaterial.set(component.materialId, components);
         }
 
         for (const material of materialData) {
@@ -302,10 +503,35 @@ export async function createOrderMaterialEstimate(businessId: string, orderId: s
                 const estimateItemId = estimateItemIds.get(requirement.estimateItemId);
                 if (!estimateItemId) throw new Error("Order item changed during estimation; please retry");
                 return {
+                  businessId,
+                  estimateId: estimate.id,
                   estimateItemId,
                   materialEstimateId: created.id,
                   quantityPerProduct: requirement.quantityPerProduct,
                   requiredQuantity: requirement.requiredQuantity,
+                };
+              }),
+            });
+          }
+          const components = componentsByMaterial.get(material.materialId) ?? [];
+          if (components.length) {
+            await tx.orderMaterialEstimateComponent.createMany({
+              data: components.map((component) => {
+                const estimateItemId = estimateItemIds.get(component.estimateItemOrderItemId);
+                if (!estimateItemId) throw new Error("Order item changed during estimation; please retry");
+                return {
+                  businessId,
+                  estimateId: estimate.id,
+                  estimateItemId,
+                  productId: component.productId,
+                  materialEstimateId: created.id,
+                  productSizeId: component.productSizeId,
+                  sizingMethod: component.sizingMethod,
+                  basis: component.basis,
+                  sizeLabelSnapshot: component.sizeLabelSnapshot,
+                  garmentQuantity: component.garmentQuantity,
+                  quantityPerGarment: component.quantityPerGarment,
+                  requiredQuantity: component.requiredQuantity,
                 };
               }),
             });

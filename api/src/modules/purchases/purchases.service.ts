@@ -1,5 +1,6 @@
 import { prisma } from "../../database/prisma.js";
 import { Prisma } from "../../../generated/prisma/client.js";
+import { nextBusinessCode } from "../business-codes/business-codes.service.js";
 
 export interface CreatePurchaseItemInput {
   materialId: string;
@@ -40,7 +41,7 @@ function parsePositiveDecimal(
   return result;
 }
 
-export async function createPurchase(input: CreatePurchaseInput) {
+async function createPurchaseAttempt(input: CreatePurchaseInput) {
   return prisma.$transaction(
     async (tx) => {
       if (input.items.length === 0) {
@@ -90,11 +91,14 @@ export async function createPurchase(input: CreatePurchaseInput) {
         new Prisma.Decimal(0),
       );
 
+      const purchaseNo = await nextBusinessCode(tx, input.businessId, "PURCHASE", "PUR", async (code) =>
+        Boolean(await tx.purchase.findFirst({ where: { businessId: input.businessId, purchaseNo: code }, select: { id: true } })),
+      );
       return tx.purchase.create({
         data: {
           businessId: input.businessId,
           supplierId: input.supplierId,
-          purchaseNo: `PUR-${Date.now()}`,
+          purchaseNo,
           subtotal,
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
           items: { create: purchaseItems },
@@ -107,6 +111,20 @@ export async function createPurchase(input: CreatePurchaseInput) {
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
+}
+
+export async function createPurchase(input: CreatePurchaseInput) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await createPurchaseAttempt(input);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034" && attempt < 2) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error("Purchase could not be created after transaction conflicts");
 }
 
 export async function getPurchases(businessId: string) {

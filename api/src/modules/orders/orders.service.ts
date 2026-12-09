@@ -1,11 +1,145 @@
 import { Prisma } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
+import { nextBusinessCode } from "../business-codes/business-codes.service.js";
 
 interface CreateOrderItemInput {
   productId: string;
-  quantity: number;
+  /** Optional compatibility assertion; the persisted value is always derived from sizing. */
+  quantity?: number;
+  sizingMethod: "STANDARD" | "CUSTOM";
+  sizes?: Array<{ productSizeId: string; quantity: number }>;
+  garments?: Array<{
+    measurementUnit: "METER" | "CENTIMETER";
+    measurements: Partial<Record<GarmentMeasurementField, string | null>>;
+  }>;
   unitPrice?: string | number;
   description?: string;
+}
+
+type GarmentMeasurementField =
+  | "chest"
+  | "waist"
+  | "hip"
+  | "shoulder"
+  | "sleeveLength"
+  | "garmentLength"
+  | "neck"
+  | "inseam"
+  | "thigh"
+  | "wrist";
+
+const measurementColumns: Record<GarmentMeasurementField, string> = {
+  chest: "chestCm",
+  waist: "waistCm",
+  hip: "hipCm",
+  shoulder: "shoulderCm",
+  sleeveLength: "sleeveLengthCm",
+  garmentLength: "garmentLengthCm",
+  neck: "neckCm",
+  inseam: "inseamCm",
+  thigh: "thighCm",
+  wrist: "wristCm",
+};
+
+const measurementFields = Object.keys(measurementColumns) as GarmentMeasurementField[];
+
+type NormalizedMeasurementValues = Partial<Record<GarmentMeasurementField, Prisma.Decimal>>;
+
+type NormalizedOrderItemInput = Omit<CreateOrderItemInput, "sizes" | "garments"> & {
+  quantity: number;
+  sizes?: Array<{ productSizeId: string; quantity: number }>;
+  garments?: Array<{
+    measurementUnit: "METER" | "CENTIMETER";
+    normalizedMeasurements: NormalizedMeasurementValues;
+  }>;
+};
+
+function normalizeSizing(item: CreateOrderItemInput): NormalizedOrderItemInput {
+  if (item.sizingMethod !== "STANDARD" && item.sizingMethod !== "CUSTOM") {
+    throw new Error("Each order item must use STANDARD or CUSTOM sizing");
+  }
+  const baseInput = {
+    productId: item.productId,
+    sizingMethod: item.sizingMethod,
+    ...(item.quantity !== undefined ? { quantity: item.quantity } : {}),
+    ...(item.unitPrice !== undefined ? { unitPrice: item.unitPrice } : {}),
+    ...(item.description !== undefined ? { description: item.description } : {}),
+  };
+
+  if (item.sizingMethod === "STANDARD") {
+    if (!Array.isArray(item.sizes) || item.sizes.length === 0 || item.garments !== undefined) {
+      throw new Error("STANDARD sizing requires sizes and cannot include custom garments");
+    }
+    const seen = new Set<string>();
+    let quantity = 0;
+    for (const size of item.sizes) {
+      if (!size || typeof size.productSizeId !== "string" || !size.productSizeId.trim()) {
+        throw new Error("Every selected size must have a product size ID");
+      }
+      if (seen.has(size.productSizeId)) throw new Error("A size cannot be selected more than once per order item");
+      seen.add(size.productSizeId);
+      if (!Number.isSafeInteger(size.quantity) || size.quantity <= 0) {
+        throw new Error("Size quantities must be positive whole numbers");
+      }
+      quantity += size.quantity;
+      if (!Number.isSafeInteger(quantity) || quantity > 2_147_483_647) {
+        throw new Error("Total item quantity exceeds the supported limit");
+      }
+    }
+    if (item.quantity !== undefined && item.quantity !== quantity) {
+      throw new Error("Item quantity must equal the sum of its size quantities");
+    }
+    return { ...baseInput, quantity, sizes: item.sizes };
+  }
+
+  if (!Array.isArray(item.garments) || item.garments.length === 0 || item.sizes !== undefined) {
+    throw new Error("CUSTOM sizing requires garment measurements and cannot include standard sizes");
+  }
+  if (item.garments.length > 2_147_483_647) throw new Error("Total item quantity exceeds the supported limit");
+
+  const garments = item.garments.map((garment) => {
+    if (!garment || (garment.measurementUnit !== "METER" && garment.measurementUnit !== "CENTIMETER")) {
+      throw new Error("Each garment must select METER or CENTIMETER as its measurement unit");
+    }
+    if (!garment.measurements || typeof garment.measurements !== "object" || Array.isArray(garment.measurements)) {
+      throw new Error("Each garment must include at least one measurement");
+    }
+    const unknownFields = Object.keys(garment.measurements).filter((field) => !measurementFields.includes(field as GarmentMeasurementField));
+    if (unknownFields.length > 0) throw new Error("Unsupported garment measurement field");
+
+    const normalizedMeasurements: NormalizedMeasurementValues = {};
+    for (const field of measurementFields) {
+      const raw = garment.measurements[field];
+      if (raw === undefined || raw === null || raw === "") continue;
+      if (typeof raw !== "string" || !/^\d+(?:\.\d{1,2})?$/.test(raw.trim())) {
+        throw new Error("Measurements must be positive decimal strings with at most 2 decimal places");
+      }
+      let value: Prisma.Decimal;
+      try {
+        value = new Prisma.Decimal(raw.trim());
+      } catch {
+        throw new Error("Measurements must be valid decimal values");
+      }
+      if (!value.greaterThan(0)) throw new Error("Measurements must be greater than zero");
+      if (garment.measurementUnit === "METER") {
+        if (value.greaterThan(3)) throw new Error("Measurements cannot exceed 3 meters or 300 centimeters");
+        value = value.mul(100);
+      } else if (value.greaterThan(300)) {
+        throw new Error("Measurements cannot exceed 3 meters or 300 centimeters");
+      }
+      normalizedMeasurements[field] = value.toDecimalPlaces(2);
+    }
+    if (Object.keys(normalizedMeasurements).length === 0) {
+      throw new Error("Each garment must include at least one measurement");
+    }
+    return { measurementUnit: garment.measurementUnit, normalizedMeasurements };
+  });
+
+  const quantity = garments.length;
+  if (item.quantity !== undefined && item.quantity !== quantity) {
+    throw new Error("Item quantity must equal the number of garment measurement records");
+  }
+  return { ...baseInput, quantity, garments };
 }
 
 export interface CreateOrderInput {
@@ -30,11 +164,6 @@ function isValidMoney(value: string | number): boolean {
     Number.isFinite(Number(text)) &&
     Number(text) >= 0
   );
-}
-
-function getOrderNumber(date: Date, sequence: number): string {
-  const year = date.getUTCFullYear();
-  return `ORD-${year}-${String(sequence).padStart(4, "0")}`;
 }
 
 function isRetryableTransactionError(error: unknown): boolean {
@@ -77,7 +206,8 @@ export async function createOrder(input: CreateOrderInput) {
     }
   }
 
-  const productIds = input.items.map((item) => item.productId);
+  const normalizedItems = input.items.map(normalizeSizing);
+  const productIds = normalizedItems.map((item) => item.productId);
 
   if (productIds.some((id) => !id?.trim())) {
     throw new Error("Every order item must have a product");
@@ -87,7 +217,7 @@ export async function createOrder(input: CreateOrderInput) {
     throw new Error("A product can only appear once in an order");
   }
 
-  for (const item of input.items) {
+  for (const item of normalizedItems) {
     if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
       throw new Error("Item quantities must be positive whole numbers");
     }
@@ -99,7 +229,7 @@ export async function createOrder(input: CreateOrderInput) {
     }
   }
 
-  const items = input.items;
+  const items = normalizedItems;
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -140,6 +270,29 @@ export async function createOrder(input: CreateOrderInput) {
             products.map((product) => [product.id, product]),
           );
 
+          const requestedSizeIds = [...new Set(items.flatMap((item) => item.sizes?.map((size) => size.productSizeId) ?? []))];
+          const sizes = requestedSizeIds.length > 0
+            ? await tx.productSize.findMany({
+                where: {
+                  businessId: input.businessId,
+                  productId: { in: productIds },
+                  id: { in: requestedSizeIds },
+                  isActive: true,
+                },
+                select: { id: true, productId: true, label: true },
+              })
+            : [];
+          const sizeMap = new Map(sizes.map((size) => [size.id, size]));
+
+          for (const item of items) {
+            for (const selectedSize of item.sizes ?? []) {
+              const size = sizeMap.get(selectedSize.productSizeId);
+              if (!size || size.productId !== item.productId) {
+                throw new Error("One or more selected sizes are inactive or do not belong to this product and business");
+              }
+            }
+          }
+
           const orderItems = items.map((item) => {
             const product = productMap.get(item.productId);
 
@@ -171,10 +324,41 @@ export async function createOrder(input: CreateOrderInput) {
             return {
               productId: item.productId,
               quantity: item.quantity,
+              sizingMethod: item.sizingMethod,
               unitPrice,
               lineTotal,
               ...(item.description !== undefined
                 ? { description: item.description.trim() }
+                : {}),
+              ...(item.sizes
+                ? {
+                    sizeQuantities: {
+                      create: item.sizes.map((selectedSize) => {
+                        const size = sizeMap.get(selectedSize.productSizeId)!;
+                        return {
+                          businessId: input.businessId,
+                          productId: item.productId,
+                          productSizeId: size.id,
+                          sizeLabelSnapshot: size.label,
+                          quantity: selectedSize.quantity,
+                        };
+                      }),
+                    },
+                  }
+                : {}),
+              ...(item.garments
+                ? {
+                    measurements: {
+                      create: item.garments.map((garment, index) => ({
+                        businessId: input.businessId,
+                        garmentNumber: index + 1,
+                        measurementUnit: garment.measurementUnit,
+                        ...Object.fromEntries(
+                          Object.entries(garment.normalizedMeasurements).map(([field, value]) => [measurementColumns[field as GarmentMeasurementField], value]),
+                        ),
+                      })),
+                    },
+                  }
                 : {}),
             };
           });
@@ -184,38 +368,7 @@ export async function createOrder(input: CreateOrderInput) {
             new Prisma.Decimal(0),
           );
 
-          // Lock this business row so concurrent order creation
-          // for the same business receives a safe sequence.
-          await tx.$queryRaw`
-            SELECT "id"
-            FROM "Business"
-            WHERE "id" = ${input.businessId}
-            FOR UPDATE
-          `;
-
-          const yearPrefix = `ORD-${orderDate.getUTCFullYear()}-`;
-
-          const yearlyOrders = await tx.customerOrder.findMany({
-            where: {
-              businessId: input.businessId,
-              orderNo: { startsWith: yearPrefix },
-            },
-            select: { orderNo: true },
-          });
-
-          const lastSequence = yearlyOrders.reduce((highest, order) => {
-            const sequence = Number(order.orderNo.slice(yearPrefix.length));
-
-            return Number.isSafeInteger(sequence) && sequence > highest
-              ? sequence
-              : highest;
-          }, 0);
-
-          if (!Number.isSafeInteger(lastSequence) || lastSequence < 0) {
-            throw new Error("Could not generate the next order number");
-          }
-
-          const orderNo = getOrderNumber(orderDate, lastSequence + 1);
+          const orderNo = await nextBusinessCode(tx, input.businessId, "ORDER", "ORD");
 
           return tx.customerOrder.create({
             data: {
@@ -237,6 +390,8 @@ export async function createOrder(input: CreateOrderInput) {
               items: {
                 include: {
                   product: true,
+                  sizeQuantities: true,
+                  measurements: true,
                 },
               },
             },
@@ -297,6 +452,8 @@ export async function getOrderById(businessId: string, orderId: string) {
       items: {
         include: {
           product: true,
+          sizeQuantities: true,
+          measurements: true,
         },
       },
       batches: {
@@ -536,7 +693,7 @@ export async function updateOrderStatus(
 
         return tx.customerOrder.findFirst({
           where: { id: orderId, businessId },
-          include: { customer: true, items: { include: { product: true } }, batches: true },
+          include: { customer: true, items: { include: { product: true, sizeQuantities: true, measurements: true } }, batches: true },
         });
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {

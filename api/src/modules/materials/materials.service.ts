@@ -1,4 +1,5 @@
 import { prisma } from "../../database/prisma.js";
+import { nextBusinessCode } from "../business-codes/business-codes.service.js";
 import { Prisma } from "../../../generated/prisma/client.js";
 import type { MaterialType, StockMovementType } from "../../../generated/prisma/client.js";
 
@@ -6,47 +7,30 @@ interface CreateMaterialInput {
   businessId: string;
   unitId: string;
   name: string;
-  sku?: string;
   type?: MaterialType;
   description?: string;
   reorderLevel?: number;
 }
 
 export async function createMaterial(input: CreateMaterialInput) {
-  const business = await prisma.business.findUnique({
-    where: { id: input.businessId },
-  });
-
-  if (!business) {
-    throw new Error("Business not found");
-  }
-
-  const unit = await prisma.unitOfMeasure.findFirst({
-    where: {
-      id: input.unitId,
-      businessId: input.businessId,
-    },
-  });
-
-  if (!unit) {
-    throw new Error("Measurement unit not found for this business");
-  }
-
-  return prisma.material.create({
-    data: {
-      businessId: input.businessId,
-      unitId: input.unitId,
-      name: input.name,
-      type: input.type ?? "OTHER",
-      reorderLevel: input.reorderLevel ?? 0,
-      ...(input.sku !== undefined ? { sku: input.sku } : {}),
-      ...(input.description !== undefined
-        ? { description: input.description }
-        : {}),
-    },
-    include: {
-      unit: true,
-    },
+  return prisma.$transaction(async (tx) => {
+    const business = await tx.business.findUnique({ where: { id: input.businessId }, select: { id: true } });
+    if (!business) throw new Error("Business not found");
+    const unit = await tx.unitOfMeasure.findFirst({ where: { id: input.unitId, businessId: input.businessId } });
+    if (!unit) throw new Error("Measurement unit not found for this business");
+    const sku = await nextBusinessCode(tx, input.businessId, "MATERIAL", "MAT");
+    return tx.material.create({
+      data: {
+        businessId: input.businessId,
+        unitId: input.unitId,
+        name: input.name,
+        sku,
+        type: input.type ?? "OTHER",
+        reorderLevel: input.reorderLevel ?? 0,
+        ...(input.description !== undefined ? { description: input.description } : {}),
+      },
+      include: { unit: true },
+    });
   });
 }
 
@@ -101,7 +85,7 @@ export async function updateMaterial(businessId: string, materialId: string, inp
       throw new Error("A material unit cannot be changed after inventory or purchase history exists");
     }
   }
-  return prisma.material.update({where:{id:materialId},data:{...(input.unitId?{unitId:input.unitId}:{}),...(input.name!==undefined?{name:input.name.trim()}:{}),...(input.sku!==undefined?{sku:input.sku.trim()||null}:{}),...(input.type?{type:input.type}:{}),...(input.description!==undefined?{description:input.description}:{}),...(input.reorderLevel!==undefined?{reorderLevel:new Prisma.Decimal(input.reorderLevel)}:{}),...(input.isActive!==undefined?{isActive:input.isActive}:{})},include:{unit:true}});
+  return prisma.material.update({where:{id:materialId},data:{...(input.unitId?{unitId:input.unitId}:{}),...(input.name!==undefined?{name:input.name.trim()}:{}),...(input.type?{type:input.type}:{}),...(input.description!==undefined?{description:input.description}:{}),...(input.reorderLevel!==undefined?{reorderLevel:new Prisma.Decimal(input.reorderLevel)}:{}),...(input.isActive!==undefined?{isActive:input.isActive}:{})},include:{unit:true}});
 }
 
 export async function getStockMovements(businessId: string, filters: { materialId?: string; type?: StockMovementType; search?: string }) {

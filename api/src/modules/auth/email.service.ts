@@ -6,7 +6,7 @@ interface VerificationEmail {
   token: string;
 }
 
-export type VerificationEmailFailureContext = "registration" | "resend";
+export type VerificationEmailFailureContext = "registration" | "resend" | "registration_code";
 
 export function logVerificationEmailAccepted(email: string, context: VerificationEmailFailureContext): void {
   console.log("Verification email accepted by SMTP provider", { email, context });
@@ -160,6 +160,25 @@ export function assertVerificationRecipientAccepted(result: { accepted?: unknown
 
 // Object indirection keeps delivery replaceable in tests without exposing the raw token elsewhere.
 export const verificationEmailDelivery = { send: sendVerificationEmail };
+
+async function sendRegistrationCodeEmail({ email, code }: { email: string; code: string }): Promise<void> {
+  const transport = createSmtpTransport();
+  try {
+    const result = await transport.sendMail({
+      from: requiredEnvironment("SMTP_FROM"),
+      to: email,
+      subject: "Your GarmentBiz registration code",
+      text: `Your GarmentBiz email verification code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
+      html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#1f2937"><h1 style="font-size:22px">Verify your email</h1><p>Enter this code to continue creating your GarmentBiz account:</p><p style="font-size:28px;font-weight:bold;letter-spacing:6px">${code}</p><p>This code expires in 10 minutes. If you did not request it, you can ignore this email.</p></div>`,
+    });
+    assertVerificationRecipientAccepted(result);
+  } finally {
+    transport.close();
+  }
+}
+
+/** The code and recipient are intentionally omitted from logs. */
+export const registrationCodeEmailDelivery = { send: sendRegistrationCodeEmail };
 
 interface EmployeeInvitationEmail {
   email: string;

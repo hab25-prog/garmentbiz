@@ -15,11 +15,15 @@ import {
   logout as logoutWithApi,
   refreshAccessToken,
   register as registerWithApi,
+  requestRegistrationCode as requestRegistrationCodeWithApi,
+  verifyRegistrationCode as verifyRegistrationCodeWithApi,
 } from "../api/auth.api";
 import type {
   AuthenticatedProfile,
   AuthenticatedSession,
   LoginInput,
+  RegistrationCodeResult,
+  RegistrationEmailProof,
   RegistrationAcceptedResponse,
   RegisterInput,
 } from "../types/auth.types";
@@ -35,6 +39,8 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   login(input: LoginInput): Promise<AuthenticatedSession>;
   register(input: RegisterInput): Promise<RegistrationAcceptedResponse>;
+  requestRegistrationCode(email: string): Promise<RegistrationCodeResult>;
+  verifyRegistrationCode(email: string, code: string): Promise<RegistrationEmailProof>;
   logout(): Promise<void>;
 }
 
@@ -99,6 +105,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return registerWithApi(input);
   }, []);
 
+  const requestRegistrationCode = useCallback(async (email: string) => {
+    return requestRegistrationCodeWithApi(email);
+  }, []);
+
+  const verifyRegistrationCode = useCallback(async (email: string, code: string) => {
+    return verifyRegistrationCodeWithApi(email, code);
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await logoutWithApi();
@@ -118,8 +132,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
     isAuthenticated: status === "authenticated",
     login,
     register,
+    requestRegistrationCode,
+    verifyRegistrationCode,
     logout,
-  }), [login, logout, profile, register, status]);
+  }), [login, logout, profile, register, requestRegistrationCode, verifyRegistrationCode, status]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

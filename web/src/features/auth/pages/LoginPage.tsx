@@ -34,8 +34,8 @@ export default function LoginPage() {
     const nextEmailError = !EMAIL_PATTERN.test(normalizedEmail) || normalizedEmail.length > 254
       ? "Enter a valid email address."
       : "";
-    const nextPasswordError = password.length < 12 || password.length > 128
-      ? "Password must be between 12 and 128 characters."
+    const nextPasswordError = password.length < 8 || password.length > 128
+      ? "Password must be between 8 and 128 characters."
       : "";
     setEmailError(nextEmailError);
     setPasswordError(nextPasswordError);

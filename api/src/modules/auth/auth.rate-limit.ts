@@ -25,8 +25,20 @@ function createAuthRateLimit(options: {
 
 export const registrationRateLimit = createAuthRateLimit({
   windowMs: 60 * 60 * 1000,
-  limit: 5,
+  limit: 10,
   message: "Too many registration attempts. Please try again later.",
+});
+
+export const registrationEmailRequestRateLimit = createAuthRateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  message: "Too many verification code requests. Please try again later.",
+});
+
+export const registrationEmailCodeRateLimit = createAuthRateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  message: "Too many verification code attempts. Please try again later.",
 });
 
 export const loginRateLimit = createAuthRateLimit({

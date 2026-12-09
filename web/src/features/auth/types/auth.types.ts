@@ -35,10 +35,21 @@ export interface AuthenticatedSession extends AuthenticatedProfile {
 
 export interface RegisterInput {
   fullName: string;
-  email: string;
+  verificationProof: string;
   password: string;
   businessName: string;
   language?: UserLanguage;
+}
+
+export interface RegistrationCodeResult {
+  success: true;
+  message: string;
+  data: { retryAfterSeconds: number };
+}
+
+export interface RegistrationEmailProof {
+  proof: string;
+  expiresAt: string;
 }
 
 export interface RegistrationAcceptedResponse {

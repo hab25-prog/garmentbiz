@@ -6,6 +6,8 @@ import type {
   EmailVerificationResponse,
   LoginInput,
   RegistrationAcceptedResponse,
+  RegistrationCodeResult,
+  RegistrationEmailProof,
   RegisterInput,
   UserLanguage,
 } from "../types/auth.types";
@@ -28,6 +30,14 @@ async function postWithCsrf<T>(endpoint: string, body?: unknown, responseFormat:
 
 export async function register(input: RegisterInput): Promise<RegistrationAcceptedResponse> {
   return postWithCsrf<RegistrationAcceptedResponse>("/api/auth/register", input, "envelope");
+}
+
+export async function requestRegistrationCode(email: string): Promise<RegistrationCodeResult> {
+  return postWithCsrf<RegistrationCodeResult>("/api/auth/registration-email", { email }, "envelope");
+}
+
+export async function verifyRegistrationCode(email: string, code: string): Promise<RegistrationEmailProof> {
+  return postWithCsrf<RegistrationEmailProof>("/api/auth/registration-email/verify", { email, code });
 }
 
 export async function verifyEmail(token: string): Promise<EmailVerificationResponse> {

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Plus, Search, RefreshCw, Package } from "lucide-react";
+import { LocalizedText } from "../app/providers/LanguageProvider";
 import "./Materials.css";
 
 interface Material {
   id: string;
   name: string;
-  sku: string | null;
+  sku: string;
   type: string;
   description: string | null;
   reorderLevel: string;
@@ -29,7 +30,6 @@ export default function Materials() {
   const [search, setSearch] = useState("");
 
   const [name, setName] = useState("");
-  const [sku, setSku] = useState("");
   const [type, setType] = useState("FABRIC");
   const [reorderLevel, setReorderLevel] = useState("0");
 
@@ -87,7 +87,6 @@ export default function Materials() {
           businessId: BUSINESS_ID,
           unitId: METER_UNIT_ID,
           name,
-          sku: sku || undefined,
           type,
           reorderLevel: Number(reorderLevel),
         }),
@@ -100,7 +99,6 @@ export default function Materials() {
       }
 
       setName("");
-      setSku("");
       setType("FABRIC");
       setReorderLevel("0");
       setShowForm(false);
@@ -152,14 +150,7 @@ export default function Materials() {
               />
             </label>
 
-            <label>
-              SKU
-              <input
-                value={sku}
-                onChange={(e) => setSku(e.target.value)}
-                placeholder="e.g. FAB-002"
-              />
-            </label>
+            <p><LocalizedText text={"Material code is generated automatically"} /></p>
 
             <label>
               Material Type
@@ -223,7 +214,7 @@ export default function Materials() {
           <thead>
             <tr>
               <th>Material</th>
-              <th>SKU</th>
+              <th><LocalizedText text={"Material code"} /></th>
               <th>Type</th>
               <th>Available Stock</th>
               <th>Reorder Level</th>

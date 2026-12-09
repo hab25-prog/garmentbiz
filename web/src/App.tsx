@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -83,6 +83,8 @@ function AppShell() {
   );
   const [darkMode, setDarkMode] = useState(false);
   const [openExpenseFormRequest, setOpenExpenseFormRequest] = useState(false);
+  const [orderCreateRequest, setOrderCreateRequest] = useState<{ requestId: number; customerId: string } | null>(null);
+  const orderCreateRequestId = useRef(0);
   const canViewExpenses = ["OWNER", "ADMIN", "ACCOUNTANT", "MANAGER"].includes(membership?.role ?? "");
   const canManageExpenses = ["OWNER", "ADMIN", "ACCOUNTANT"].includes(membership?.role ?? "");
 
@@ -95,6 +97,12 @@ function AppShell() {
     if (!canManageExpenses) return;
     setOpenExpenseFormRequest(true);
     navigateToPage("Expenses");
+  }
+
+  function openOrderForCustomer(customerId: string) {
+    orderCreateRequestId.current += 1;
+    setOrderCreateRequest({ requestId: orderCreateRequestId.current, customerId });
+    navigateToPage("Orders");
   }
 
   return (
@@ -198,7 +206,7 @@ function AppShell() {
           {activePage === "Dashboard" ? (
             <DashboardPage role={membership?.role ?? ""} onRecordExpense={openDashboardExpenseForm} onOpenReports={() => navigateToPage("Reports")} />
           ) : activePage === "Customers" ? (
-            <CustomersPage />
+            <CustomersPage onCreateOrder={(customer) => openOrderForCustomer(customer.id)} />
           ) : activePage === "Employees" ? (
             <EmployeesPage />
           ) : activePage === "Products" ? (
@@ -216,7 +224,10 @@ function AppShell() {
           ) : activePage === "Purchases" ? (
             <PurchasesPage />
           ) : activePage === "Orders" ? (
-            <OrdersPage />
+            <OrdersPage
+              createForCustomerRequest={orderCreateRequest}
+              onCreateForCustomerRequestHandled={() => setOrderCreateRequest(null)}
+            />
           ) : activePage === "Production Batches" ? (
             <ProductionPage />
           ) : activePage === "Material Usage" ? (

@@ -50,36 +50,25 @@ test("material creation rejects a negative reorder level before database access"
   assert.equal(called, false);
 });
 
-test("material creation reports a duplicate business SKU as a conflict", async (t) => {
-  const restoreBusiness = stubMethod(prisma.business, "findUnique", (async () => ({ id: "business-a" })) as never);
-  const restoreUnit = stubMethod(prisma.unitOfMeasure, "findFirst", (async () => ({ id: "unit-a" })) as never);
-  const restoreMaterial = stubMethod(prisma.material, "create", (async () => { throw { code: "P2002" }; }) as never);
-  t.after(restoreBusiness);
-  t.after(restoreUnit);
-  t.after(restoreMaterial);
-
+test("material creation rejects a client-supplied code", async () => {
   const { response, state } = makeResponse();
   await createMaterialController(makeRequest({ body: { name: "Cotton", unitId: "unit-a", sku: "COT-1" } }), response);
-
-  assert.equal(state.statusCode, 409);
-  assert.match((state.body as { message: string }).message, /SKU already exists/);
+  assert.equal(state.statusCode, 400);
+  assert.match((state.body as { message: string }).message, /generated automatically/);
 });
 
 test("material creation requires and persists a unit owned by the active business", async (t) => {
   let unitQuery: unknown;
   let materialData: unknown;
-  const restoreBusiness = stubMethod(prisma.business, "findUnique", (async () => ({ id: "business-a" })) as never);
-  const restoreUnit = stubMethod(prisma.unitOfMeasure, "findFirst", (async (args: { where: unknown }) => {
-    unitQuery = args.where;
-    return { id: "unit-a" };
-  }) as never);
-  const restoreMaterial = stubMethod(prisma.material, "create", (async (args: { data: unknown }) => {
-    materialData = args.data;
-    return { id: "material-a", unit: { id: "unit-a", name: "Meter", code: "m" } };
-  }) as never);
-  t.after(restoreBusiness);
-  t.after(restoreUnit);
-  t.after(restoreMaterial);
+  const tx = {
+    business: { findUnique: async () => ({ id: "business-a" }) },
+    unitOfMeasure: { findFirst: async (args: { where: unknown }) => { unitQuery = args.where; return { id: "unit-a" }; } },
+    material: { create: async (args: { data: unknown }) => { materialData = args.data; return { id: "material-a", unit: { id: "unit-a", name: "Meter", code: "m" } }; } },
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [{ lastValue: 1n }],
+  };
+  const restoreTransaction = stubMethod(prisma, "$transaction", (async (callback: (value: typeof tx) => Promise<unknown>) => callback(tx)) as never);
+  t.after(restoreTransaction);
 
   const { response, state } = makeResponse();
   await createMaterialController(makeRequest({ body: { name: "Cotton", unitId: "unit-a" } }), response);
@@ -90,6 +79,7 @@ test("material creation requires and persists a unit owned by the active busines
     businessId: "business-a",
     unitId: "unit-a",
     name: "Cotton",
+    sku: "MAT-0001",
     type: "OTHER",
     reorderLevel: 0,
   });
@@ -133,6 +123,13 @@ test("material unit changes are rejected after movement history exists", async (
   assert.match((state.body as { message: string }).message, /unit cannot be changed/);
 });
 
+test("material update rejects attempts to replace its generated code", async () => {
+  const { response, state } = makeResponse();
+  await updateMaterialController(makeRequest({ params: { id: "material-a" }, body: { sku: "MAT-9999" } }), response);
+  assert.equal(state.statusCode, 400);
+  assert.match((state.body as { message: string }).message, /cannot be changed/);
+});
+
 test("a material from another business cannot be updated", async (t) => {
   let query: unknown;
   const restore = stubMethod(prisma.material, "findFirst", (async (args: { where: unknown }) => {
@@ -165,14 +162,39 @@ test("supplier creation validates email and rejects an existing business supplie
   await createSupplierController(makeRequest({ body: { name: "Supplier", email: "not-an-email" } }), invalidEmail.response);
   assert.equal(invalidEmail.state.statusCode, 400);
 
-  const restoreBusiness = stubMethod(prisma.business, "findUnique", (async () => ({ id: "business-a" })) as never);
-  const restoreSupplier = stubMethod(prisma.supplier, "findFirst", (async () => ({ id: "supplier-a" })) as never);
-  t.after(restoreBusiness);
-  t.after(restoreSupplier);
+  const tx = {
+    business: { findUnique: async () => ({ id: "business-a" }) },
+    supplier: { findFirst: async () => ({ id: "supplier-a" }) },
+  };
+  const restoreTransaction = stubMethod(prisma, "$transaction", (async (callback: (value: typeof tx) => Promise<unknown>) => callback(tx)) as never);
+  t.after(restoreTransaction);
 
   const duplicate = makeResponse();
   await createSupplierController(makeRequest({ body: { name: "  Supplier A " } }), duplicate.response);
   assert.equal(duplicate.state.statusCode, 409);
+});
+
+test("supplier creation generates a code and rejects client-supplied codes", async (t) => {
+  let supplierData: Record<string, unknown> | undefined;
+  const tx = {
+    business: { findUnique: async () => ({ id: "business-a" }) },
+    supplier: {
+      findFirst: async () => null,
+      create: async ({ data }: { data: Record<string, unknown> }) => { supplierData = data; return data; },
+    },
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [{ lastValue: 1n }],
+  };
+  const restore = stubMethod(prisma, "$transaction", (async (callback: (value: typeof tx) => Promise<unknown>) => callback(tx)) as never);
+  t.after(restore);
+  const created = makeResponse();
+  await createSupplierController(makeRequest({ body: { name: "Supplier A" } }), created.response);
+  assert.equal(created.state.statusCode, 201);
+  assert.equal(supplierData?.supplierCode, "SUP-0001");
+
+  const override = makeResponse();
+  await createSupplierController(makeRequest({ body: { name: "Supplier B", supplierCode: "SUP-9999" } }), override.response);
+  assert.equal(override.state.statusCode, 400);
 });
 
 test("supplier lists are limited to the authenticated business", async (t) => {

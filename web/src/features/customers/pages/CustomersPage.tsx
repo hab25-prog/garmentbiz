@@ -8,7 +8,11 @@ import type { CreateCustomerInput, Customer } from "../types/customer.types";
 import "./Customers.css";
 import { useLanguage } from "../../../app/providers/LanguageProvider";
 
-export default function CustomersPage() {
+interface CustomersPageProps {
+  onCreateOrder: (customer: Customer) => void;
+}
+
+export default function CustomersPage({ onCreateOrder }: CustomersPageProps) {
   const { t } = useLanguage();
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState("");
@@ -102,6 +106,7 @@ export default function CustomersPage() {
           customers={filteredCustomers}
           isLoading={customersQuery.isLoading}
           onViewReceivables={setReceivablesCustomer}
+          onCreateOrder={onCreateOrder}
         />
         {!customersQuery.isLoading && customers.length > 0 && (
           <div className="customer-results-count">

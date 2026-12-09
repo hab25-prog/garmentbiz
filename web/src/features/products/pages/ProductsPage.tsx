@@ -65,7 +65,7 @@ export default function ProductsPage() {
           <div className="product-directory-actions">
             <label className="product-search">
               <Search size={17} />
-            <input type="search" placeholder={t("Search name, SKU or category")} value={search} onChange={(event) => setSearch(event.target.value)} aria-label={t("Search products by name, SKU or category")} />
+            <input type="search" placeholder={t("Search name, product code or category")} value={search} onChange={(event) => setSearch(event.target.value)} aria-label={t("Search products by name, product code or category")} />
             </label>
             <button className="product-refresh" onClick={() => void productsQuery.refetch()} disabled={productsQuery.isFetching} aria-label={translateCurrent("Refresh product catalog")}>
             <RefreshCw size={16} /><span>{t(productsQuery.isFetching ? "Refreshing" : "Refresh")}</span>

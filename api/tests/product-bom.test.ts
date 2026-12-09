@@ -4,6 +4,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "../src/database/prisma.js";
 import {
   createProductMaterialRequirement,
+  createProduct,
   getProductMaterialRequirements,
   parseBomQuantity,
   removeProductMaterialRequirement,
@@ -12,7 +13,7 @@ import {
 import productsRoutes from "../src/modules/products/products.routes.js";
 import { requireCsrf } from "../src/middleware/auth.middleware.js";
 import type { Request, Response } from "express";
-import { createProductMaterialRequirementController } from "../src/modules/products/products.controller.js";
+import { createProductController, createProductMaterialRequirementController } from "../src/modules/products/products.controller.js";
 
 function stubMethod(target: object, name: string, replacement: (...args: never[]) => unknown) {
   const original = Reflect.get(target, name);
@@ -42,6 +43,30 @@ test("BOM quantity parsing preserves three-place Decimal precision", () => {
   assert.throws(() => parseBomQuantity("0"), /greater than zero/);
   assert.throws(() => parseBomQuantity("-1"), /positive decimal/);
   assert.throws(() => parseBomQuantity("0.0001"), /positive decimal/);
+});
+
+test("product creation assigns a generated business code inside the creation transaction", async (t) => {
+  let created: Record<string, unknown> | undefined;
+  const tx = {
+    business: { findUnique: async () => ({ id: "business-a" }) },
+    product: { create: async ({ data }: { data: Record<string, unknown> }) => { created = data; return data; } },
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [{ lastValue: 1n }],
+  };
+  const restore = stubMethod(prisma, "$transaction", (async (callback: (value: typeof tx) => Promise<unknown>) => callback(tx)) as never);
+  t.after(restore);
+
+  await createProduct({ businessId: "business-a", name: "Cotton shirt" });
+  assert.equal(created?.sku, "PRD-0001");
+});
+
+test("product creation controller rejects client-supplied product codes", async () => {
+  const state: { status?: number; body?: unknown } = {};
+  const response = { status(code: number) { state.status = code; return this; }, json(body: unknown) { state.body = body; return this; } } as unknown as Response;
+  const request = { body: { name: "Shirt", sku: "PRD-9999" }, query: {}, businessPrincipal: { businessId: "business-a" } } as unknown as Request;
+  await createProductController(request, response);
+  assert.equal(state.status, 400);
+  assert.match((state.body as { message: string }).message, /generated automatically/);
 });
 
 test("creates a material requirement using Decimal quantity per finished unit", async (t) => {
@@ -112,10 +137,10 @@ test("duplicate material requirements return a conflict response", async (t) => 
   assert.deepEqual(state.body, { success: false, message: "This material is already included in the product requirements" });
 });
 
-test("all BOM mutation routes include CSRF validation", () => {
+test("all general and size BOM mutation routes include CSRF validation", () => {
   const stack = (productsRoutes as unknown as { stack: Array<{ route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: unknown }> }; handle: unknown }> }).stack;
   const routes = stack.flatMap((layer) => layer.route ? [layer.route] : []);
   const mutations = routes.filter((route) => ["post", "patch", "delete"].some((method) => route.methods[method]) && route.path.includes("material-requirements"));
-  assert.equal(mutations.length, 3);
+  assert.equal(mutations.length, 6);
   for (const route of mutations) assert.ok(route.stack.some((layer) => layer.handle === requireCsrf), `${route.path} must require CSRF`);
 });

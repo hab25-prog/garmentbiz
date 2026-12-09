@@ -6,6 +6,7 @@ import {
   adjustIn,
   adjustOut,
   createConversion,
+  InventoryIdempotencyError,
   issue,
   receive,
   returnIssue,
@@ -123,7 +124,18 @@ function db(options: {
       },
     },
     inventoryOperation: {
-      findUnique: async () => options.oldOp ? { id: "old", movement: {}, costLayer: {}, allocations: [] } : null,
+      findUnique: async ({ where }: { where: { businessId_operationKey: { businessId: string; operationKey: string } } }) => {
+        if (options.oldOp) return { id: "old", requestHash: null, movement: {}, costLayer: {}, allocations: [] };
+        const key = where.businessId_operationKey;
+        const operation = state.operations.find((row) => row.businessId === key.businessId && row.operationKey === key.operationKey);
+        if (!operation) return null;
+        return {
+          ...operation,
+          movement: state.movements.find((row) => row.inventoryOperationId === operation.id) ?? null,
+          costLayer: state.layersCreated.find((row) => row.sourceOperationId === operation.id) ?? null,
+          allocations: state.allocations.filter((row) => row.inventoryOperationId === operation.id),
+        };
+      },
       create: async ({ data }: { data: Record<string, unknown> }) => {
         const operation = { id: `op${state.operations.length + 1}`, ...data };
         state.operations.push(operation);
@@ -161,7 +173,7 @@ function db(options: {
   return { state, tx, restore };
 }
 
-test("manual receipt creates a valued FIFO layer and duplicate request protection works", async (t) => {
+test("manual receipt creates a valued FIFO layer", async (t) => {
   const testDb = db();
   t.after(testDb.restore);
   const input = { materialId: "mat", quantity: "5", unitCost: "2.50", reason: "opening receipt", operationKey: "key1" };
@@ -170,6 +182,122 @@ test("manual receipt creates a valued FIFO layer and duplicate request protectio
   assert.equal(testDb.state.movements.length, 1);
   assert.equal(testDb.state.layersCreated.length, 1);
   assert.equal(String(testDb.state.balance), "5");
+});
+
+test("same key and canonical payload replay the original receipt without repeating stock effects", async (t) => {
+  const testDb = db();
+  t.after(testDb.restore);
+  const input = { materialId: "mat", quantity: "5.000", unitCost: "2.50", reason: "opening receipt", reference: "ref-1", operationKey: "replay-key" };
+  const first = await receive("biz", "member", input);
+  const replay = await receive("biz", "member", { ...input, quantity: "5", reason: " opening receipt ", reference: " ref-1 " });
+  assert.equal(replay.id, first.id);
+  assert.equal(testDb.state.operations.length, 1);
+  assert.equal(testDb.state.movements.length, 1);
+  assert.equal(testDb.state.layersCreated.length, 1);
+  assert.equal(String(testDb.state.balance), "5");
+  assert.equal(typeof testDb.state.operations[0]?.requestHash, "string");
+});
+
+test("unique-key race recovery returns the matching operation without repeating effects", async (t) => {
+  const testDb = db();
+  const input = { materialId: "mat", quantity: "2", unitCost: "2.50", reason: "receipt", operationKey: "race-key" };
+  const original = await receive("biz", "member", input);
+  const uniqueConflict = new Prisma.PrismaClientKnownRequestError("Unique constraint conflict", {
+    code: "P2002",
+    clientVersion: "6.19.3",
+  });
+  const restoreDelegate = stub(prisma, "inventoryOperation", {
+    findUnique: async () => original,
+  } as never);
+  const restoreTransaction = stub(prisma, "$transaction", (async () => { throw uniqueConflict; }) as never);
+  t.after(() => { restoreTransaction(); restoreDelegate(); testDb.restore(); });
+
+  const replay = await receive("biz", "member", input);
+  assert.equal(replay.id, original.id);
+  assert.equal(testDb.state.operations.length, 1);
+  assert.equal(testDb.state.movements.length, 1);
+  assert.equal(testDb.state.layersCreated.length, 1);
+});
+
+test("replay fingerprint is stable when a unit conversion is later changed", async (t) => {
+  const conversion = { fromUnitId: "u_alt", toUnitId: "u_base", factor: "2.5" };
+  const testDb = db({ conversion });
+  t.after(testDb.restore);
+  const input = { materialId: "mat", quantity: "2", unitId: "u_alt", unitCost: "2", reason: "receipt", operationKey: "conversion-key" };
+  const first = await receive("biz", "member", input);
+  conversion.factor = "3";
+  const replay = await receive("biz", "member", input);
+  assert.equal(replay.id, first.id);
+  assert.equal(testDb.state.operations.length, 1);
+  assert.equal(testDb.state.layersCreated.length, 1);
+  assert.equal(String(testDb.state.balance), "5");
+});
+
+test("same operation key rejects changed quantity and material", async (t) => {
+  const quantityDb = db();
+  t.after(quantityDb.restore);
+  const original = { materialId: "mat", quantity: "5", unitCost: "2.50", reason: "receipt", operationKey: "changed-key" };
+  await receive("biz", "member", original);
+  await assert.rejects(receive("biz", "member", { ...original, quantity: "6" }), InventoryIdempotencyError);
+  assert.equal(quantityDb.state.operations.length, 1);
+
+  const materialDb = db();
+  t.after(materialDb.restore);
+  await receive("biz", "member", { ...original, operationKey: "material-key" });
+  await assert.rejects(receive("biz", "member", { ...original, materialId: "another-material", operationKey: "material-key" }), InventoryIdempotencyError);
+  assert.equal(materialDb.state.operations.length, 1);
+});
+
+test("same key rejects changes to operation type, reason, reference, cost, and supplier", async (t) => {
+  const operationTypeDb = db();
+  t.after(operationTypeDb.restore);
+  await receive("biz", "member", { materialId: "mat", quantity: "1", unitCost: "2", reason: "same", operationKey: "type-key" });
+  await assert.rejects(issue("biz", "member", { materialId: "mat", quantity: "1", reason: "same", operationKey: "type-key" }), InventoryIdempotencyError);
+
+  const base = { materialId: "mat", quantity: "1", unitCost: "2", reason: "same", reference: "ref", supplierId: "supplier", operationKey: "fields-key" };
+  for (const change of [
+    { reason: "changed" },
+    { reference: "changed" },
+    { unitCost: "3" },
+    { supplierId: "another-supplier" },
+  ]) {
+    const fieldDb = db();
+    t.after(fieldDb.restore);
+    await receive("biz", "member", base);
+    await assert.rejects(receive("biz", "member", { ...base, ...change }), InventoryIdempotencyError);
+    assert.equal(fieldDb.state.operations.length, 1);
+    assert.equal(fieldDb.state.movements.length, 1);
+  }
+});
+
+test("same key rejects a return against a different original issue", async (t) => {
+  const testDb = db({ layers: [{ id: "a", qty: "0", cost: "2" }] });
+  testDb.state.allocations.push({ id: "alloc", inventoryOperationId: "issue", materialCostLayerId: "a", allocatedQuantity: new D("4"), returnedQuantity: new D("0"), unitCostSnapshot: new D("2") });
+  t.after(testDb.restore);
+  const input = { issueOperationId: "issue", quantity: "1", reason: "unused", operationKey: "return-key" };
+  await returnIssue("biz", "member", input);
+  await assert.rejects(returnIssue("biz", "member", { ...input, issueOperationId: "another-issue" }), InventoryIdempotencyError);
+  assert.equal(testDb.state.operations.length, 1);
+  assert.equal(testDb.state.movements.length, 1);
+});
+
+test("legacy operation without request hash is never replayed or repeated", async (t) => {
+  const testDb = db({ oldOp: true });
+  t.after(testDb.restore);
+  await assert.rejects(receive("biz", "member", { materialId: "mat", quantity: "1", unitCost: "2", reason: "receipt", operationKey: "legacy-key" }), /historical operation that cannot be safely verified/);
+  assert.equal(testDb.state.operations.length, 0);
+  assert.equal(testDb.state.movements.length, 0);
+});
+
+test("different operation keys create distinct operations", async (t) => {
+  const testDb = db();
+  t.after(testDb.restore);
+  await receive("biz", "member", { materialId: "mat", quantity: "1", unitCost: "2", reason: "receipt", operationKey: "new-1" });
+  await receive("biz", "member", { materialId: "mat", quantity: "1", unitCost: "2", reason: "receipt", operationKey: "new-2" });
+  assert.equal(testDb.state.operations.length, 2);
+  assert.equal(testDb.state.movements.length, 2);
+  assert.equal(testDb.state.layersCreated.length, 2);
+  assert.equal(String(testDb.state.balance), "2");
 });
 
 test("receipt in a material base unit works without an unnecessary unit lookup or conversion", async (t) => {

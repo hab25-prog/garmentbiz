@@ -26,6 +26,7 @@ export default function SuppliersTable({ suppliers, isLoading }: SuppliersTableP
         <thead>
           <tr>
             <th><LocalizedText text={"Supplier Name"} /></th>
+            <th><LocalizedText text={"Supplier code"} /></th>
             <th><LocalizedText text={"Contact Person"} /></th>
             <th><LocalizedText text={"Phone"} /></th>
             <th><LocalizedText text={"Email"} /></th>
@@ -40,6 +41,7 @@ export default function SuppliersTable({ suppliers, isLoading }: SuppliersTableP
               <td>
                 <strong>{supplier.name}</strong>
               </td>
+              <td>{supplier.supplierCode}</td>
               <td>{supplier.contactName || "—"}</td>
               <td>{supplier.phone || "—"}</td>
               <td>{supplier.email || "—"}</td>

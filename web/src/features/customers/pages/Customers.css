@@ -202,3 +202,6 @@
   .customer-directory-actions { align-items: stretch; }
   .customer-refresh { min-width: 40px; }
 }
+.customer-create-order-button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid #b7d8ca; border-radius: 7px; background: #eef6f2; color: #176b55; font-size: 10px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.customer-create-order-button:hover { background: #dff0e8; }
+.customer-table { min-width: 900px; }

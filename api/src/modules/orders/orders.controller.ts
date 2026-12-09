@@ -36,6 +36,50 @@ function validPathId(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+const measurementFields = new Set([
+  "chest", "waist", "hip", "shoulder", "sleeveLength", "garmentLength",
+  "neck", "inseam", "thigh", "wrist",
+]);
+
+function validateOrderItemSizing(item: Record<string, unknown>): string | null {
+  if (item.sizingMethod !== "STANDARD" && item.sizingMethod !== "CUSTOM") {
+    return "Each order item must use STANDARD or CUSTOM sizing";
+  }
+  if (item.quantity !== undefined && (!Number.isSafeInteger(item.quantity) || (item.quantity as number) <= 0)) {
+    return "Item quantity must be a positive whole number";
+  }
+  if (item.sizingMethod === "STANDARD") {
+    if (!Array.isArray(item.sizes) || item.sizes.length === 0 || item.garments !== undefined) {
+      return "STANDARD sizing requires sizes and cannot include custom garments";
+    }
+    for (const size of item.sizes) {
+      if (!size || typeof size !== "object" || Array.isArray(size)) return "Each selected size must be an object";
+      const selectedSize = size as Record<string, unknown>;
+      if (typeof selectedSize.productSizeId !== "string" || !selectedSize.productSizeId.trim()) return "Every selected size must have a product size ID";
+      if (!Number.isSafeInteger(selectedSize.quantity) || (selectedSize.quantity as number) <= 0) return "Size quantities must be positive whole numbers";
+      if (Object.keys(selectedSize).some((key) => key !== "productSizeId" && key !== "quantity")) return "Unexpected selected size field";
+    }
+    return null;
+  }
+
+  if (!Array.isArray(item.garments) || item.garments.length === 0 || item.sizes !== undefined) {
+    return "CUSTOM sizing requires garment measurements and cannot include standard sizes";
+  }
+  for (const garment of item.garments) {
+    if (!garment || typeof garment !== "object" || Array.isArray(garment)) return "Each garment must be an object";
+    const entry = garment as Record<string, unknown>;
+    if (entry.measurementUnit !== "METER" && entry.measurementUnit !== "CENTIMETER") return "Each garment must select METER or CENTIMETER as its measurement unit";
+    if (!entry.measurements || typeof entry.measurements !== "object" || Array.isArray(entry.measurements)) return "Each garment must include at least one measurement";
+    const measurements = entry.measurements as Record<string, unknown>;
+    if (Object.keys(measurements).some((key) => !measurementFields.has(key))) return "Unsupported garment measurement field";
+    if (Object.keys(entry).some((key) => key !== "measurementUnit" && key !== "measurements")) return "Unexpected garment field";
+    for (const value of Object.values(measurements)) {
+      if (value !== null && typeof value !== "string") return "Measurements must be decimal strings";
+    }
+  }
+  return null;
+}
+
 function safeOrderData(req: Request, data: unknown) {
   const safeFinancials = roleHasPermission(req.businessPrincipal?.role, "dashboard.financial.read")
     ? data
@@ -203,12 +247,8 @@ export async function createOrderController(req: Request, res: Response) {
         });
       }
 
-      if (!Number.isInteger(item.quantity) || item.quantity <= 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Item quantities must be positive whole numbers",
-        });
-      }
+      const sizingError = validateOrderItemSizing(item as Record<string, unknown>);
+      if (sizingError) return res.status(400).json({ success: false, message: sizingError });
 
       if (
         item.unitPrice !== undefined &&
@@ -241,7 +281,19 @@ export async function createOrderController(req: Request, res: Response) {
       allowCustomUnitPrice: req.businessPrincipal?.role !== "MANAGER",
       items: items.map((item) => ({
         productId: item.productId.trim(),
-        quantity: item.quantity,
+        ...(item.quantity !== undefined ? { quantity: item.quantity } : {}),
+        sizingMethod: item.sizingMethod,
+        ...(Array.isArray(item.sizes) ? {
+          sizes: item.sizes.map((size: { productSizeId: string; quantity: number }) => ({
+            productSizeId: size.productSizeId.trim(), quantity: size.quantity,
+          })),
+        } : {}),
+        ...(Array.isArray(item.garments) ? {
+          garments: item.garments.map((garment: { measurementUnit: "METER" | "CENTIMETER"; measurements: Record<string, string | null> }) => ({
+            measurementUnit: garment.measurementUnit,
+            measurements: Object.fromEntries(Object.entries(garment.measurements).map(([key, value]) => [key, typeof value === "string" ? value.trim() : value])),
+          })),
+        } : {}),
         ...(item.unitPrice !== undefined ? { unitPrice: item.unitPrice } : {}),
         ...(item.description !== undefined
           ? { description: item.description.trim() }
@@ -275,6 +327,29 @@ export async function createOrderController(req: Request, res: Response) {
       "Customer not found or inactive",
       "One or more products were not found or are inactive",
       "Product not found",
+      "Each order item must use STANDARD or CUSTOM sizing",
+      "Item quantity must be a positive whole number",
+      "STANDARD sizing requires sizes and cannot include custom garments",
+      "CUSTOM sizing requires garment measurements and cannot include standard sizes",
+      "Each selected size must be an object",
+      "Every selected size must have a product size ID",
+      "Size quantities must be positive whole numbers",
+      "Unexpected selected size field",
+      "Each garment must be an object",
+      "Each garment must select METER or CENTIMETER as its measurement unit",
+      "Each garment must include at least one measurement",
+      "Unsupported garment measurement field",
+      "Unexpected garment field",
+      "Measurements must be decimal strings",
+      "A size cannot be selected more than once per order item",
+      "Total item quantity exceeds the supported limit",
+      "Item quantity must equal the sum of its size quantities",
+      "Item quantity must equal the number of garment measurement records",
+      "Measurements must be positive decimal strings with at most 2 decimal places",
+      "Measurements must be valid decimal values",
+      "Measurements must be greater than zero",
+      "Measurements cannot exceed 3 meters or 300 centimeters",
+      "One or more selected sizes are inactive or do not belong to this product and business",
     ];
 
     if (error instanceof Error && clientErrors.includes(error.message)) {

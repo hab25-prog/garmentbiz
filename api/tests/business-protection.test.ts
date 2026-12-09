@@ -366,22 +366,14 @@ test("a request cannot list or create data under a different business", async (t
 
 test("valid create requests use the authenticated business regardless of body omission", async (t) => {
   let createdData: unknown;
-
-  const restoreBusiness = stubMethod(
-    prisma.business,
-    "findUnique",
-    (async () => ({ id: "business-a" })) as never,
-  );
-
-  const restoreCustomer = stubMethod(prisma.customer, "create", (async (args: {
-    data: unknown;
-  }) => {
-    createdData = args.data;
-    return { id: "customer-a", ...args.data } as never;
-  }) as never);
-
-  t.after(restoreBusiness);
-  t.after(restoreCustomer);
+  const tx = {
+    business: { findUnique: async () => ({ id: "business-a" }) },
+    customer: { create: async (args: { data: unknown }) => { createdData = args.data; return { id: "customer-a", ...args.data } as never; } },
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [{ lastValue: 1n }],
+  };
+  const restoreTransaction = stubMethod(prisma, "$transaction", (async (callback: (value: typeof tx) => Promise<unknown>) => callback(tx)) as never);
+  t.after(restoreTransaction);
 
   const { res, state } = makeResponse();
 
@@ -399,6 +391,17 @@ test("valid create requests use the authenticated business regardless of body om
     "business-a",
   );
   assert.equal((createdData as { name: string }).name, "Customer A");
+  assert.equal((createdData as { customerCode: string }).customerCode, "CUS-0001");
+});
+
+test("customer creation rejects client-supplied customer codes", async () => {
+  const { res, state } = makeResponse();
+  await createCustomerController(
+    makeRequest({ body: { name: "Customer", customerCode: "CUS-9999" }, business: businessA }),
+    res,
+  );
+  assert.equal(state.statusCode, 400);
+  assert.match((state.body as { message: string }).message, /generated automatically/);
 });
 
 test("valid list requests query only the user's active business", async (t) => {
@@ -500,13 +503,16 @@ test("purchase creation succeeds when every referenced record belongs to the act
       findMany: async () => [{ id: "material-a" }],
     },
     purchase: {
+      findFirst: async () => null,
       create: async (args: {
-        data: { businessId: string; supplierId: string };
+        data: { businessId: string; supplierId: string; purchaseNo: string };
       }) => {
         createdData = args.data;
         return { id: "purchase-a", ...args.data };
       },
     },
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [{ lastValue: 1n }],
   };
 
   const restore = stubMethod(prisma, "$transaction", (async (
@@ -523,6 +529,7 @@ test("purchase creation succeeds when every referenced record belongs to the act
 
   assert.equal(createdData?.businessId, "business-a");
   assert.equal(createdData?.supplierId, "supplier-a");
+  assert.equal(createdData?.purchaseNo, "PUR-0001");
   assert.equal((purchase as { id: string }).id, "purchase-a");
 });
 

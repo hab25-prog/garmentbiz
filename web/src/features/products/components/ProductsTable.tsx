@@ -20,7 +20,7 @@ export default function ProductsTable({ products, isLoading, onManageRequirement
     <div className="product-table-container">
       <table className="product-table">
         <thead>
-          <tr><th><LocalizedText text={"Product"} /></th><th><LocalizedText text={"SKU"} /></th><th><LocalizedText text={"Category"} /></th><th><LocalizedText text={"Base selling price"} /></th><th><LocalizedText text={"Status"} /></th><th><LocalizedText text={"Material requirements"} /></th><th><LocalizedText text={"Action"} /></th></tr>
+          <tr><th><LocalizedText text={"Product"} /></th><th><LocalizedText text={"Product code"} /></th><th><LocalizedText text={"Category"} /></th><th><LocalizedText text={"Base selling price"} /></th><th><LocalizedText text={"Status"} /></th><th><LocalizedText text={"Material requirements"} /></th><th><LocalizedText text={"Action"} /></th></tr>
         </thead>
         <tbody>
           {isLoading ? (

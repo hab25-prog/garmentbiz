@@ -30,7 +30,6 @@ export default function MaterialForm({
   onManageUnits,
 }: MaterialFormProps) {
   const [name, setName] = useState(initialMaterial?.name ?? "");
-  const [sku, setSku] = useState(initialMaterial?.sku ?? "");
   const [type, setType] = useState<MaterialType>(initialMaterial?.type ?? "FABRIC");
   const [reorderLevel, setReorderLevel] = useState(initialMaterial?.reorderLevel ?? "0");
   const [description, setDescription] = useState(initialMaterial?.description ?? "");
@@ -43,7 +42,6 @@ export default function MaterialForm({
     onSubmit({
       unitId,
       name: name.trim(),
-      sku: initialMaterial ? sku.trim() : sku.trim() || undefined,
       type,
       reorderLevel: Number(reorderLevel),
       description: description.trim(),
@@ -72,13 +70,7 @@ export default function MaterialForm({
           />
         </label>
 
-        <label>
-          <LocalizedText text={"\n          SKU\n          "} /><input
-            value={sku}
-            onChange={(event) => setSku(event.target.value)}
-            placeholder={translateCurrent("e.g. FAB-002")}
-          />
-        </label>
+        <p className="material-full-width"><LocalizedText text={"Material code is generated automatically"} /></p>
 
         <label>
           <LocalizedText text={"\n          Material Type\n          "} /><select

@@ -14,6 +14,21 @@ test("batch creation scopes order and employee to business and enforces ordered 
  t.after(txStub(tx)); await assert.rejects(createBatch("biz",{orderId:"o1",orderItemId:"i1",employeeId:"e1",plannedQuantity:3}),/exceeds remaining ordered quantity/); assert.equal(created,undefined);
 });
 
+test("new production batches receive the approved BAT business code", async t => {
+ let created: Record<string, unknown> | undefined;
+ let sequence = 0n;
+ const tx = {
+  $queryRaw: async (strings: TemplateStringsArray) => strings.join(" ").includes('UPDATE "BusinessCodeSequence"') ? [{ lastValue: ++sequence }] : [],
+  $executeRaw: async () => 1,
+  customerOrder: { findFirst: async () => ({ id: "o1", status: "CONFIRMED", items: [{ id: "i1", quantity: 5 }] }), updateMany: async () => ({ count: 1 }) },
+  productionBatch: { aggregate: async () => ({ _sum: { plannedQuantity: 0 } }), create: async ({ data }: { data: Record<string, unknown> }) => (created = data, data) },
+  employee: { findFirst: async () => ({ id: "e1" }) },
+ };
+ t.after(txStub(tx));
+ await createBatch("biz", { orderId: "o1", orderItemId: "i1", plannedQuantity: 2 });
+ assert.equal(created?.batchNo, "BAT-0001");
+});
+
 function issueDb(stock:string,layers:Array<{id:string;remainingQty:string;unitCost:string}>) { const state={stock:dec(stock),layers:layers.map(x=>({...x,remainingQty:dec(x.remainingQty),unitCost:dec(x.unitCost)})),usageData:undefined as Record<string,unknown>|undefined,movements:[] as Record<string,unknown>[]}; const tx={ $queryRaw:async()=>[],productionBatch:{findFirst:async()=>({id:"b1"})},material:{findFirst:async()=>({id:"m1"})},employee:{findFirst:async()=>({id:"e1"})},stockMovement:{aggregate:async()=>({_sum:{quantity:state.stock}}),create:async(a:{data:Record<string,unknown>})=>{state.movements.push(a.data);return a.data}},materialCostLayer:{findMany:async()=>state.layers,update:async(a:{where:{id:string};data:Record<string,unknown>})=>{const l=state.layers.find(x=>x.id===a.where.id)!;const decrement=(a.data.remainingQty as {decrement:Prisma.Decimal}|undefined)?.decrement;if(decrement)l.remainingQty=l.remainingQty.sub(decrement);if((a.data.status as string)==="DEPLETED")l.remainingQty=dec("0");return l}},productionMaterialUsage:{create:async(a:{data:Record<string,unknown>})=>{state.usageData=a.data;state.stock=state.stock.sub(a.data.issuedQuantity as Prisma.Decimal);return {id:"u1",...a.data}}}}; return {state,tx}; }
 
 test("material issue uses FIFO layers and creates a single outbound stock movement",async t=>{const db=issueDb("10",[{id:"l1",remainingQty:"2",unitCost:"3.00"},{id:"l2",remainingQty:"8",unitCost:"5.00"}]);t.after(txStub(db.tx));const result=await issueMaterial("biz","b1",{materialId:"m1",quantity:"4"}) as {id:string};assert.equal(result.id,"u1");const nested=db.state.usageData!.costAllocations as {create:Array<{allocatedQuantity:Prisma.Decimal;materialCostLayer:{connect:{id:string}}}>};assert.deepEqual(nested.create.map(a=>[a.materialCostLayer.connect.id,String(a.allocatedQuantity)]),[["l1","2"],["l2","2"]]);assert.equal(String(db.state.layers[0]!.remainingQty),"0");assert.equal(String(db.state.layers[1]!.remainingQty),"6");assert.equal(db.state.movements.length,1);assert.equal(String(db.state.movements[0]!.quantity),"-4");});

@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
+import { formatBusinessCode, nextBusinessCode } from "../business-codes/business-codes.service.js";
 import {
   authorizeEmployeeInvitationActor,
   EmployeeInvitationError,
@@ -38,7 +39,7 @@ function employeeUniqueConflict(error: unknown): Error {
 }
 
 export function formatEmployeeCode(sequence: bigint): string {
-  return `EMP-${sequence.toString().padStart(4, "0")}`;
+  return formatBusinessCode("EMP", sequence);
 }
 
 export async function createEmployee(input: CreateEmployeeInput, database: PrismaClient = prisma) {
@@ -50,29 +51,13 @@ export async function createEmployee(input: CreateEmployeeInput, database: Prism
       });
       if (!business) throw new Error("Business not found");
 
-      // Initialize lazily for businesses created after migration. The unique
-      // businessId plus atomic UPDATE serializes concurrent code allocation.
-      await tx.$executeRaw`
-        INSERT INTO "EmployeeCodeSequence" ("businessId", "lastValue")
-        VALUES (${input.businessId}, 0)
-        ON CONFLICT ("businessId") DO NOTHING
-      `;
-      const sequenceRows = await tx.$queryRaw<Array<{ lastValue: bigint }>>`
-        UPDATE "EmployeeCodeSequence"
-        SET "lastValue" = "lastValue" + 1
-        WHERE "businessId" = ${input.businessId}
-        RETURNING "lastValue"
-      `;
-      const sequence = sequenceRows[0]?.lastValue;
-      if (typeof sequence !== "bigint" || sequence < 1n) {
-        throw new Error("Employee code sequence could not be allocated");
-      }
+      const employeeCode = await nextBusinessCode(tx, input.businessId, "EMPLOYEE", "EMP");
 
       return tx.employee.create({
         data: {
           businessId: input.businessId,
           fullName: input.fullName,
-          employeeCode: formatEmployeeCode(sequence),
+          employeeCode,
           ...(input.email !== undefined ? { email: input.email } : {}),
           ...(input.phone !== undefined ? { phone: input.phone } : {}),
           ...(input.jobTitle !== undefined ? { jobTitle: input.jobTitle } : {}),

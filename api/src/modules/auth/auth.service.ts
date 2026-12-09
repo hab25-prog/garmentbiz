@@ -1,10 +1,11 @@
 import argon2 from "argon2";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomInt, randomBytes, timingSafeEqual } from "node:crypto";
+import { lookup, resolveMx } from "node:dns/promises";
 import { Prisma } from "../../../generated/prisma/client.js";
 import type { UserLanguage } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import { ensureDefaultUnits } from "../units/units.service.js";
-import { logVerificationEmailAccepted, logVerificationEmailFailure, verificationEmailDelivery } from "./email.service.js";
+import { logVerificationEmailAccepted, logVerificationEmailFailure, registrationCodeEmailDelivery, verificationEmailDelivery } from "./email.service.js";
 import {
   assertJwtConfiguration,
   createAccessToken,
@@ -22,7 +23,11 @@ export class AuthError extends Error {
       | "BUSINESS_SELECTION_REQUIRED"
       | "REFRESH_INVALID"
       | "REFRESH_REUSED"
-      | "VERIFICATION_TOKEN_INVALID",
+      | "VERIFICATION_TOKEN_INVALID"
+      | "REGISTRATION_EMAIL_INVALID"
+      | "REGISTRATION_PASSWORD_INVALID"
+      | "REGISTRATION_CODE_INVALID"
+      | "REGISTRATION_PROOF_INVALID",
     message: string,
   ) {
     super(message);
@@ -32,7 +37,7 @@ export class AuthError extends Error {
 
 export interface RegisterInput {
   fullName: string;
-  email: string;
+  verificationProof: string;
   password: string;
   businessName: string;
   language?: UserLanguage;
@@ -40,6 +45,11 @@ export interface RegisterInput {
 
 export function isUserLanguage(value: unknown): value is UserLanguage {
   return value === "en" || value === "am";
+}
+
+export function isValidRegistrationPassword(password: unknown): password is string {
+  return typeof password === "string" && password.length >= 8 && password.length <= 128 &&
+    /[A-Z]/.test(password) && /[a-z]/.test(password) && /[0-9]/.test(password);
 }
 
 export interface LoginInput {
@@ -58,7 +68,287 @@ export interface AuthTokens {
 }
 
 export interface RegistrationResult {
-  emailSent: boolean;
+  created: boolean;
+}
+
+export interface RegistrationEmailChallengeResult {
+  accepted: true;
+  retryAfterSeconds: number;
+}
+
+export interface RegistrationEmailProof {
+  proof: string;
+  expiresAt: Date;
+}
+
+export const REGISTRATION_CODE_DURATION_MS = 10 * 60 * 1000;
+export const REGISTRATION_PROOF_DURATION_MS = 15 * 60 * 1000;
+export const REGISTRATION_CODE_RESEND_COOLDOWN_MS = 60 * 1000;
+export const REGISTRATION_CODE_SEND_WINDOW_MS = 60 * 60 * 1000;
+export const REGISTRATION_CODE_MAX_SENDS = 5;
+export const REGISTRATION_CODE_MAX_ATTEMPTS = 5;
+export const REGISTRATION_GENERIC_MESSAGE = "If registration can be completed for that address, you can continue after entering the code sent by email.";
+export const REGISTRATION_CHALLENGE_CLEANUP_BATCH_SIZE = 100;
+export const REGISTRATION_CHALLENGE_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
+
+function expiredRegistrationChallengeWhere(now: Date): Prisma.RegistrationEmailChallengeWhereInput {
+  return {
+    sendWindowStartedAt: { lte: new Date(now.getTime() - REGISTRATION_CODE_SEND_WINDOW_MS) },
+    codeExpiresAt: { lte: now },
+    OR: [
+      { verifiedAt: null },
+      { proofHash: null },
+      { proofExpiresAt: null },
+      { proofExpiresAt: { lte: now } },
+      { proofConsumedAt: { not: null } },
+    ],
+  };
+}
+
+/** Delete a small batch only after both code/proof state and the send window are expired. */
+export async function cleanupExpiredRegistrationChallenges(now = new Date()): Promise<number> {
+  return prisma.$transaction(async (transaction) => {
+    const where = expiredRegistrationChallengeWhere(now);
+    const candidates = await transaction.registrationEmailChallenge.findMany({
+      where,
+      orderBy: [{ sendWindowStartedAt: "asc" }, { createdAt: "asc" }],
+      take: REGISTRATION_CHALLENGE_CLEANUP_BATCH_SIZE,
+      select: { id: true },
+    });
+    if (candidates.length === 0) return 0;
+    const deleted = await transaction.registrationEmailChallenge.deleteMany({
+      where: { AND: [where, { id: { in: candidates.map(({ id }) => id) } }] },
+    });
+    return deleted.count;
+  });
+}
+
+let registrationChallengeCleanupTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Render's long-running API process runs bounded cleanup every 15 minutes. */
+export function startRegistrationChallengeCleanup(): void {
+  if (registrationChallengeCleanupTimer) return;
+  registrationChallengeCleanupTimer = setInterval(() => {
+    void cleanupExpiredRegistrationChallenges().catch(() => {
+      // Fixed message only: cleanup errors must not leak database details or email addresses.
+      console.error("Expired registration challenge cleanup failed");
+    });
+  }, REGISTRATION_CHALLENGE_CLEANUP_INTERVAL_MS);
+  registrationChallengeCleanupTimer.unref?.();
+}
+
+function isDuplicateUserEmailConflict(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") return false;
+  const meta = error.meta as { modelName?: unknown; target?: unknown } | undefined;
+  if (meta?.modelName === "User" && Array.isArray(meta.target)) {
+    return meta.target.length === 1 && meta.target[0] === "email";
+  }
+  return meta?.target === "User_email_key";
+}
+
+function registrationCodeHash(email: string, code: string): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || Buffer.byteLength(secret, "utf8") < 32) {
+    throw new Error("JWT_SECRET must be configured with at least 32 bytes");
+  }
+  return createHmac("sha256", secret).update(`${email}\n${code}`).digest("hex");
+}
+
+function safeDigestEqual(expectedHex: string, actualHex: string): boolean {
+  const expected = Buffer.from(expectedHex, "hex");
+  const actual = Buffer.from(actualHex, "hex");
+  return expected.length === 32 && actual.length === 32 && timingSafeEqual(expected, actual);
+}
+
+/** MX proves domain-level routing only; a transient DNS failure is not treated as proof the address is invalid. */
+export async function emailDomainCanReceiveMail(
+  email: string,
+  dns: { mx: typeof resolveMx; address: typeof lookup } = { mx: resolveMx, address: lookup },
+): Promise<boolean> {
+  const domain = email.slice(email.lastIndexOf("@") + 1).toLowerCase();
+  try {
+    const records = await dns.mx(domain);
+    if (records.length > 0) return true;
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+    if (!(["ENODATA", "ENOTFOUND", "ENODOMAIN", "ESERVFAIL"].includes(String(code)))) return true;
+  }
+  try {
+    const addresses = await dns.address(domain, { all: true });
+    return addresses.length > 0;
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+    return code !== "ENOTFOUND" && code !== "ENODOMAIN";
+  }
+}
+
+/** Public response is identical for unknown, existing, throttled, and eligible addresses. */
+export async function requestRegistrationEmailCode(
+  normalizedEmail: string,
+  domainCheck: (email: string) => Promise<boolean> = emailDomainCanReceiveMail,
+): Promise<RegistrationEmailChallengeResult> {
+  if (!(await domainCheck(normalizedEmail))) {
+    throw new AuthError("REGISTRATION_EMAIL_INVALID", "This email domain does not appear to accept email.");
+  }
+  const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
+  const now = new Date();
+  let state: { shouldSend: boolean; retryAfterSeconds: number };
+  try {
+    state = await prisma.$transaction(async (transaction) => {
+      let challenge = await transaction.registrationEmailChallenge.findUnique({ where: { email: normalizedEmail } });
+      if (challenge) {
+        await transaction.$queryRaw`SELECT "id" FROM "RegistrationEmailChallenge" WHERE "id" = ${challenge.id} FOR UPDATE`;
+        challenge = await transaction.registrationEmailChallenge.findUnique({ where: { id: challenge.id } });
+      }
+      const accountExists = Boolean(await transaction.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } }));
+
+      const cooldownRemaining = challenge
+        ? REGISTRATION_CODE_RESEND_COOLDOWN_MS - (now.getTime() - challenge.lastSentAt.getTime())
+        : 0;
+      if (cooldownRemaining > 0) {
+        return { shouldSend: false, retryAfterSeconds: Math.ceil(cooldownRemaining / 1000) };
+      }
+      const resetWindow = !challenge || now.getTime() - challenge.sendWindowStartedAt.getTime() >= REGISTRATION_CODE_SEND_WINDOW_MS;
+      const currentSendCount = !challenge || resetWindow ? 0 : challenge.sendCount;
+      if (currentSendCount >= REGISTRATION_CODE_MAX_SENDS) {
+        const secondsUntilReset = Math.max(1, Math.ceil((challenge!.sendWindowStartedAt.getTime() + REGISTRATION_CODE_SEND_WINDOW_MS - now.getTime()) / 1000));
+        return { shouldSend: false, retryAfterSeconds: secondsUntilReset };
+      }
+
+      if (accountExists) {
+        // Keep per-email throttling effective even when no code may be sent for
+        // an existing account; the public response remains identical.
+        if (!challenge) {
+          await transaction.registrationEmailChallenge.create({
+            data: {
+              email: normalizedEmail,
+              codeHash: registrationCodeHash(normalizedEmail, code),
+              codeExpiresAt: new Date(now.getTime() + REGISTRATION_CODE_DURATION_MS),
+              failedAttempts: 0,
+              sendWindowStartedAt: now,
+              sendCount: 1,
+              lastSentAt: now,
+            },
+          });
+        } else {
+          await transaction.registrationEmailChallenge.update({
+            where: { id: challenge.id },
+            data: {
+              sendWindowStartedAt: resetWindow ? now : challenge.sendWindowStartedAt,
+              sendCount: currentSendCount + 1,
+              lastSentAt: now,
+            },
+          });
+        }
+        return { shouldSend: false, retryAfterSeconds: 60 };
+      }
+
+      if (!challenge) {
+        await transaction.registrationEmailChallenge.create({
+          data: {
+            email: normalizedEmail,
+            codeHash: registrationCodeHash(normalizedEmail, code),
+            codeExpiresAt: new Date(now.getTime() + REGISTRATION_CODE_DURATION_MS),
+            failedAttempts: 0,
+            sendWindowStartedAt: now,
+            sendCount: 1,
+            lastSentAt: now,
+          },
+        });
+        return { shouldSend: true, retryAfterSeconds: 60 };
+      }
+
+      const hasValidProof = Boolean(
+        challenge.verifiedAt && challenge.proofHash && challenge.proofExpiresAt &&
+        challenge.proofExpiresAt > now && !challenge.proofConsumedAt,
+      );
+      if (hasValidProof) return { shouldSend: false, retryAfterSeconds: 60 };
+      await transaction.registrationEmailChallenge.update({
+        where: { id: challenge.id },
+        data: {
+          codeHash: registrationCodeHash(normalizedEmail, code),
+          codeExpiresAt: new Date(now.getTime() + REGISTRATION_CODE_DURATION_MS),
+          failedAttempts: 0,
+          sendWindowStartedAt: resetWindow ? now : challenge.sendWindowStartedAt,
+          sendCount: currentSendCount + 1,
+          lastSentAt: now,
+          verifiedAt: null,
+          proofHash: null,
+          proofExpiresAt: null,
+          proofConsumedAt: null,
+        },
+      });
+      return { shouldSend: true, retryAfterSeconds: 60 };
+    });
+  } catch (error) {
+    // Two first-time requests can race to insert the email-keyed challenge.
+    // The unique index chooses one sender; the loser gets the same generic result.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { accepted: true, retryAfterSeconds: 60 };
+    }
+    throw error;
+  }
+
+  if (state.shouldSend) {
+    try {
+      await registrationCodeEmailDelivery.send({ email: normalizedEmail, code });
+      console.log("Registration verification code accepted by SMTP provider");
+    } catch (error) {
+      logVerificationEmailFailure(error, "registration_code");
+    }
+  }
+  return { accepted: true, retryAfterSeconds: state.retryAfterSeconds };
+}
+
+export async function verifyRegistrationEmailCode(email: string, code: string): Promise<RegistrationEmailProof> {
+  if (!/^\d{6}$/.test(code)) {
+    throw new AuthError("REGISTRATION_CODE_INVALID", "The verification code is invalid or expired.");
+  }
+  const candidate = await prisma.registrationEmailChallenge.findUnique({
+    where: { email },
+    select: { id: true },
+  });
+  if (!candidate) throw new AuthError("REGISTRATION_CODE_INVALID", "The verification code is invalid or expired.");
+
+  const rawProof = createOpaqueToken();
+  const now = new Date();
+  const result = await prisma.$transaction(async (transaction) => {
+    await transaction.$queryRaw`SELECT "id" FROM "RegistrationEmailChallenge" WHERE "id" = ${candidate.id} FOR UPDATE`;
+    const challenge = await transaction.registrationEmailChallenge.findUnique({ where: { id: candidate.id } });
+    if (
+      !challenge || challenge.verifiedAt || challenge.codeExpiresAt <= now ||
+      challenge.failedAttempts >= REGISTRATION_CODE_MAX_ATTEMPTS
+    ) return { valid: false as const };
+
+    const matches = safeDigestEqual(challenge.codeHash, registrationCodeHash(email, code));
+    if (!matches) {
+      await transaction.registrationEmailChallenge.update({
+        where: { id: challenge.id },
+        data: { failedAttempts: { increment: 1 } },
+      });
+      return { valid: false as const };
+    }
+
+    const proofExpiresAt = new Date(now.getTime() + REGISTRATION_PROOF_DURATION_MS);
+    await transaction.registrationEmailChallenge.update({
+      where: { id: challenge.id },
+      data: {
+        verifiedAt: now,
+        proofHash: hashToken(rawProof),
+        proofExpiresAt,
+        proofConsumedAt: null,
+      },
+    });
+    return { valid: true as const, proofExpiresAt };
+  });
+  if (!result.valid) {
+    throw new AuthError("REGISTRATION_CODE_INVALID", "The verification code is invalid or expired.");
+  }
+  return { proof: rawProof, expiresAt: result.proofExpiresAt };
 }
 
 export const VERIFICATION_TOKEN_DURATION_MS = 24 * 60 * 60 * 1000;
@@ -110,19 +400,52 @@ async function issueAuthTokens(
 }
 
 export async function register(input: RegisterInput): Promise<RegistrationResult> {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(input.verificationProof)) {
+    throw new AuthError("REGISTRATION_PROOF_INVALID", "The registration verification proof is invalid or expired.");
+  }
+  if (!isValidRegistrationPassword(input.password)) {
+    throw new AuthError(
+      "REGISTRATION_PASSWORD_INVALID",
+      "Password must be at least 8 characters and include an uppercase letter, a lowercase letter, and a number.",
+    );
+  }
   const passwordHash = await argon2.hash(input.password, {
     type: argon2.argon2id,
   });
-  const rawToken = createOpaqueToken();
+  const proofHash = hashToken(input.verificationProof);
+  const now = new Date();
 
   try {
     const registered = await prisma.$transaction(async (transaction) => {
+      const candidate = await transaction.registrationEmailChallenge.findUnique({
+        where: { proofHash },
+        select: { id: true },
+      });
+      if (!candidate) return { state: "invalid" as const };
+      await transaction.$queryRaw`SELECT "id" FROM "RegistrationEmailChallenge" WHERE "id" = ${candidate.id} FOR UPDATE`;
+      const challenge = await transaction.registrationEmailChallenge.findUnique({ where: { id: candidate.id } });
+      if (
+        !challenge || !challenge.verifiedAt || challenge.proofExpiresAt === null ||
+        challenge.proofExpiresAt <= now || challenge.proofConsumedAt !== null
+      ) return { state: "invalid" as const };
+
+      const consumed = await transaction.registrationEmailChallenge.updateMany({
+        where: { id: challenge.id, proofHash, proofConsumedAt: null, proofExpiresAt: { gt: now } },
+        data: { proofConsumedAt: now },
+      });
+      if (consumed.count !== 1) return { state: "invalid" as const };
+
+      if (await transaction.user.findUnique({ where: { email: challenge.email }, select: { id: true } })) {
+        return { state: "duplicate" as const };
+      }
+
       const user = await transaction.user.create({
         data: {
           fullName: input.fullName,
-          email: input.email.toLowerCase(),
+          email: challenge.email,
           passwordHash,
           language: input.language ?? "en",
+          emailVerifiedAt: now,
         },
         select: { id: true },
       });
@@ -135,42 +458,25 @@ export async function register(input: RegisterInput): Promise<RegistrationResult
         data: { userId: user.id, businessId: business.id, role: "OWNER" },
         select: { id: true },
       });
-      const tokenCreatedAt = new Date();
-      await transaction.emailVerificationToken.create({
-        data: {
-          userId: user.id,
-          tokenHash: hashToken(rawToken),
-          createdAt: tokenCreatedAt,
-          expiresAt: new Date(tokenCreatedAt.getTime() + VERIFICATION_TOKEN_DURATION_MS),
-        },
-        select: { id: true },
-      });
-      return { email: input.email.toLowerCase(), fullName: input.fullName };
+      return { state: "created" as const };
     }, {
       // Registration provisions several related records; allow time for a
       // connection under brief pool pressure while keeping the transaction bounded.
       maxWait: 10_000,
       timeout: 20_000,
     });
-
-    // Delivery happens only after the account and hashed token have committed.
-    try {
-      await verificationEmailDelivery.send({
-        email: registered.email,
-        fullName: registered.fullName,
-        token: rawToken,
-      });
-      logVerificationEmailAccepted(registered.email, "registration");
-      return { emailSent: true };
-    } catch (error) {
-      logVerificationEmailFailure(error, "registration");
-      return { emailSent: false };
+    if (registered.state === "invalid") {
+      throw new AuthError("REGISTRATION_PROOF_INVALID", "The registration verification proof is invalid or expired.");
     }
+    return { created: registered.state === "created" };
   } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2002"
-    ) {
+    if (isDuplicateUserEmailConflict(error)) {
+      // A competing registration may have won the unique email constraint.
+      // Consume the proof in a separate transaction so it cannot be replayed.
+      await prisma.registrationEmailChallenge.updateMany({
+        where: { proofHash, proofConsumedAt: null },
+        data: { proofConsumedAt: new Date() },
+      });
       throw new AuthError("EMAIL_EXISTS", "Unable to complete account registration");
     }
     throw error;

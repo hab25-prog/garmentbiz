@@ -4,6 +4,9 @@ import { createSupplier, getSuppliers } from "./suppliers.service.js";
 
 export async function createSupplierController(req: Request, res: Response) {
   try {
+    if (Object.hasOwn(req.body ?? {}, "supplierCode")) {
+      return res.status(400).json({ success: false, message: "Supplier code is generated automatically" });
+    }
     const { name, contactName, phone, email, address, notes } = req.body ?? {};
     const businessId = assertRequestedBusiness(req, res, req.body?.businessId);
     if (!businessId) return;

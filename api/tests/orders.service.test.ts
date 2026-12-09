@@ -20,9 +20,19 @@ function stubMethod(
 
 function createTestDatabase(
   yearlyOrders: Array<{ orderNo: string }> = [],
-  options: { customerExists?: boolean; productExists?: boolean } = {},
+  options: {
+    customerExists?: boolean;
+    productExists?: boolean;
+    sizes?: Array<{ id: string; productId: string; label: string }>;
+  } = {},
 ) {
   let createdOrderData: Record<string, unknown> | undefined;
+  let requestedSizesWhere: Record<string, unknown> | undefined;
+  let codeSequence = yearlyOrders.reduce((highest, { orderNo }) => {
+    const match = /^ORD-(?:\d{4}-)?(\d+)$/.exec(orderNo);
+    const value = match ? Number(match[1]) : 0;
+    return Number.isSafeInteger(value) ? Math.max(highest, value) : highest;
+  }, 0);
 
   const tx = {
     customer: {
@@ -40,12 +50,19 @@ function createTestDatabase(
               },
             ],
     },
-    $queryRaw: async () => [],
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [{ lastValue: BigInt(++codeSequence) }],
     customerOrder: {
       findMany: async () => yearlyOrders,
       create: async (args: { data: Record<string, unknown> }) => {
         createdOrderData = args.data;
         return args.data;
+      },
+    },
+    productSize: {
+      findMany: async (args: { where: Record<string, unknown> }) => {
+        requestedSizesWhere = args.where;
+        return options.sizes ?? [{ id: "size-a", productId: "product-a", label: "M" }];
       },
     },
   };
@@ -57,10 +74,11 @@ function createTestDatabase(
   return {
     restore,
     getCreatedOrderData: () => createdOrderData,
+    getRequestedSizesWhere: () => requestedSizesWhere,
   };
 }
 
-test("order creation calculates item totals and generates the yearly order number", async (t) => {
+test("order creation calculates item totals and generates the business-scoped order number", async (t) => {
   const database = createTestDatabase();
   t.after(database.restore);
 
@@ -72,6 +90,8 @@ test("order creation calculates item totals and generates the yearly order numbe
       {
         productId: "product-a",
         quantity: 3,
+        sizingMethod: "STANDARD",
+        sizes: [{ productSizeId: "size-a", quantity: 3 }],
         unitPrice: "120.00",
       },
     ],
@@ -81,14 +101,20 @@ test("order creation calculates item totals and generates the yearly order numbe
   const items = data.items as {
     create: Array<{
       quantity: number;
+      sizingMethod: string;
+      sizeQuantities: { create: Array<{ sizeLabelSnapshot: string; quantity: number }> };
       unitPrice: Prisma.Decimal;
       lineTotal: Prisma.Decimal;
     }>;
   };
 
-  assert.equal(data.orderNo, "ORD-2026-0001");
+  assert.equal(data.orderNo, "ORD-0001");
   assert.equal(String(data.totalAmount), "360");
   assert.equal(items.create[0].quantity, 3);
+  assert.equal(items.create[0].sizingMethod, "STANDARD");
+  assert.deepEqual(items.create[0].sizeQuantities.create, [{
+    businessId: "business-a", productId: "product-a", productSizeId: "size-a", sizeLabelSnapshot: "M", quantity: 3,
+  }]);
   assert.equal(String(items.create[0].unitPrice), "120");
   assert.equal(String(items.create[0].lineTotal), "360");
 });
@@ -100,7 +126,7 @@ test("manager order creation may use the product price but cannot override it", 
     businessId: "business-a",
     customerId: "customer-a",
     allowCustomUnitPrice: false,
-    items: [{ productId: "product-a", quantity: 1, unitPrice: "100.00" }],
+    items: [{ productId: "product-a", quantity: 1, sizingMethod: "STANDARD", sizes: [{ productSizeId: "size-a", quantity: 1 }], unitPrice: "100.00" }],
   });
   assert.equal(String((database.getCreatedOrderData()!.items as { create: Array<{ unitPrice: Prisma.Decimal }> }).create[0]?.unitPrice), "100");
 
@@ -110,12 +136,12 @@ test("manager order creation may use the product price but cannot override it", 
     businessId: "business-a",
     customerId: "customer-a",
     allowCustomUnitPrice: false,
-    items: [{ productId: "product-a", quantity: 1, unitPrice: "99.00" }],
+    items: [{ productId: "product-a", quantity: 1, sizingMethod: "STANDARD", sizes: [{ productSizeId: "size-a", quantity: 1 }], unitPrice: "99.00" }],
   }), { message: "Managers cannot change order pricing" });
   assert.equal(deniedDb.getCreatedOrderData(), undefined);
 });
 
-test("order numbering finds the highest numeric sequence above 9999", async (t) => {
+test("order numbering continues after preserved year-bearing legacy numbers", async (t) => {
   const database = createTestDatabase([
     { orderNo: "ORD-2026-9999" },
     { orderNo: "ORD-2026-10000" },
@@ -126,12 +152,12 @@ test("order numbering finds the highest numeric sequence above 9999", async (t) 
     businessId: "business-a",
     customerId: "customer-a",
     orderDate: "2026-05-10T00:00:00.000Z",
-    items: [{ productId: "product-a", quantity: 1 }],
+    items: [{ productId: "product-a", quantity: 1, sizingMethod: "STANDARD", sizes: [{ productSizeId: "size-a", quantity: 1 }] }],
   });
 
   const data = database.getCreatedOrderData()!;
 
-  assert.equal(data.orderNo, "ORD-2026-10001");
+  assert.equal(data.orderNo, "ORD-10001");
 });
 
 test("order creation rejects a customer not belonging to the business", async (t) => {
@@ -142,7 +168,7 @@ test("order creation rejects a customer not belonging to the business", async (t
     createOrder({
       businessId: "business-a",
       customerId: "customer-b",
-      items: [{ productId: "product-a", quantity: 1 }],
+      items: [{ productId: "product-a", quantity: 1, sizingMethod: "STANDARD", sizes: [{ productSizeId: "size-a", quantity: 1 }] }],
     }),
     { message: "Customer not found or inactive" },
   );
@@ -158,7 +184,7 @@ test("order creation rejects products not belonging to the business", async (t) 
     createOrder({
       businessId: "business-a",
       customerId: "customer-a",
-      items: [{ productId: "product-b", quantity: 1 }],
+      items: [{ productId: "product-b", quantity: 1, sizingMethod: "STANDARD", sizes: [{ productSizeId: "size-a", quantity: 1 }] }],
     }),
     {
       message: "One or more products were not found or are inactive",
@@ -174,12 +200,75 @@ test("order creation rejects duplicate products", async () => {
       businessId: "business-a",
       customerId: "customer-a",
       items: [
-        { productId: "product-a", quantity: 1 },
-        { productId: "product-a", quantity: 2 },
+        { productId: "product-a", quantity: 1, sizingMethod: "STANDARD", sizes: [{ productSizeId: "size-a", quantity: 1 }] },
+        { productId: "product-a", quantity: 2, sizingMethod: "STANDARD", sizes: [{ productSizeId: "size-a", quantity: 2 }] },
       ],
     }),
     { message: "A product can only appear once in an order" },
   );
+});
+
+test("custom order sizing derives quantity and stores centimeter-normalized decimal strings", async (t) => {
+  const database = createTestDatabase();
+  t.after(database.restore);
+
+  await createOrder({
+    businessId: "business-a",
+    customerId: "customer-a",
+    items: [{
+      productId: "product-a",
+      sizingMethod: "CUSTOM",
+      garments: [
+        { measurementUnit: "METER", measurements: { chest: "0.95", sleeveLength: "0.62" } },
+        { measurementUnit: "CENTIMETER", measurements: { waist: "72.50" } },
+      ],
+    }],
+  });
+
+  const data = database.getCreatedOrderData()!;
+  const createdItem = (data.items as { create: Array<{ quantity: number; measurements: { create: Array<Record<string, unknown>> } }> }).create[0]!;
+  assert.equal(createdItem.quantity, 2);
+  assert.equal(createdItem.measurements.create[0]?.garmentNumber, 1);
+  assert.equal(createdItem.measurements.create[0]?.measurementUnit, "METER");
+  assert.equal(String(createdItem.measurements.create[0]?.chestCm), "95");
+  assert.equal(String(createdItem.measurements.create[0]?.sleeveLengthCm), "62");
+  assert.equal(String(createdItem.measurements.create[1]?.waistCm), "72.5");
+});
+
+test("order sizing rejects mixed modes, duplicate size IDs, and inconsistent derived quantities", async () => {
+  const validSize = { productSizeId: "size-a", quantity: 1 };
+  await assert.rejects(createOrder({ businessId: "business-a", customerId: "customer-a", items: [{ productId: "product-a", sizingMethod: "STANDARD", sizes: [validSize, validSize] }] }), { message: "A size cannot be selected more than once per order item" });
+  await assert.rejects(createOrder({ businessId: "business-a", customerId: "customer-a", items: [{ productId: "product-a", sizingMethod: "STANDARD", sizes: [validSize], garments: [] }] }), { message: "STANDARD sizing requires sizes and cannot include custom garments" });
+  await assert.rejects(createOrder({ businessId: "business-a", customerId: "customer-a", items: [{ productId: "product-a", quantity: 2, sizingMethod: "STANDARD", sizes: [validSize] }] }), { message: "Item quantity must equal the sum of its size quantities" });
+});
+
+test("custom measurements reject missing, non-positive, over-precision, and over-limit values", async () => {
+  const invalidGarment = (measurements: Record<string, string>) => ({ productId: "product-a", sizingMethod: "CUSTOM" as const, garments: [{ measurementUnit: "CENTIMETER" as const, measurements }] });
+  for (const measurements of [{}, { chest: "0" }, { chest: "1.001" }, { chest: "300.01" }]) {
+    await assert.rejects(createOrder({ businessId: "business-a", customerId: "customer-a", items: [invalidGarment(measurements)] }));
+  }
+  await assert.rejects(createOrder({ businessId: "business-a", customerId: "customer-a", items: [{ productId: "product-a", sizingMethod: "CUSTOM", garments: [{ measurementUnit: "METER", measurements: { chest: "3.01" } }] }] }), { message: "Measurements cannot exceed 3 meters or 300 centimeters" });
+});
+
+test("new order items cannot omit sizing", async () => {
+  await assert.rejects(createOrder({ businessId: "business-a", customerId: "customer-a", items: [{ productId: "product-a", quantity: 1 } as never] }), { message: "Each order item must use STANDARD or CUSTOM sizing" });
+});
+
+test("selected sizes are looked up within the authenticated business and product and must be active", async (t) => {
+  const database = createTestDatabase();
+  t.after(database.restore);
+  await createOrder({ businessId: "business-a", customerId: "customer-a", items: [{ productId: "product-a", sizingMethod: "STANDARD", sizes: [{ productSizeId: "size-a", quantity: 2 }] }] });
+  assert.deepEqual(database.getRequestedSizesWhere(), {
+    businessId: "business-a",
+    productId: { in: ["product-a"] },
+    id: { in: ["size-a"] },
+    isActive: true,
+  });
+
+  const crossProductDb = createTestDatabase([], { sizes: [{ id: "size-a", productId: "product-b", label: "M" }] });
+  t.after(crossProductDb.restore);
+  await assert.rejects(createOrder({ businessId: "business-a", customerId: "customer-a", items: [{ productId: "product-a", sizingMethod: "STANDARD", sizes: [{ productSizeId: "size-a", quantity: 1 }] }] }), { message: "One or more selected sizes are inactive or do not belong to this product and business" });
+  assert.equal(crossProductDb.getCreatedOrderData(), undefined);
 });
 function createStatusTestDatabase(
   options: {

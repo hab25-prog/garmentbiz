@@ -5,6 +5,7 @@ import { test } from "node:test";
 import authRoutes from "../src/modules/auth/auth.routes.js";
 import {
   loginRateLimit,
+  registrationEmailRequestRateLimit,
   refreshRateLimit,
   registrationRateLimit,
 } from "../src/modules/auth/auth.rate-limit.js";
@@ -90,8 +91,12 @@ test("login rate limit returns 429 and retry timing after ten attempts", async (
   await assertRateLimit(loginRateLimit, 10, "192.0.2.10");
 });
 
-test("registration rate limit returns 429 and retry timing after five attempts", async () => {
-  await assertRateLimit(registrationRateLimit, 5, "192.0.2.11");
+test("registration rate limit returns 429 and retry timing after ten attempts", async () => {
+  await assertRateLimit(registrationRateLimit, 10, "192.0.2.11");
+});
+
+test("registration code request IP limit allows ten requests per hour", async () => {
+  await assertRateLimit(registrationEmailRequestRateLimit, 10, "192.0.2.15");
 });
 
 test("refresh rate limit returns 429 and retry timing after twenty attempts", async () => {

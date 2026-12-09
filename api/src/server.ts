@@ -1,6 +1,5 @@
 import express from "express";
 import cors from "cors";
-import { isIP } from "node:net";
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,31 +23,19 @@ import {
   getAllowedOrigins,
 } from "./modules/auth/auth.security.js";
 import { prisma } from "./database/prisma.js";
+import { parseTrustedProxyIps } from "./config/trusted-proxies.js";
+import { startRegistrationChallengeCleanup } from "./modules/auth/auth.service.js";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
 
-const trustedProxyIps = process.env.TRUSTED_PROXY_IPS?.split(",")
-  .map((entry) => entry.trim())
-  .filter(Boolean);
-if (
-  trustedProxyIps?.some((entry) => {
-    const [address, prefix, extra] = entry.split("/");
-    const version = isIP(address ?? "");
-    const maximumPrefix = version === 4 ? 32 : version === 6 ? 128 : 0;
-    return (
-      maximumPrefix === 0 ||
-      extra !== undefined ||
-      (prefix !== undefined &&
-        (!/^\d+$/.test(prefix) || Number(prefix) > maximumPrefix))
-    );
-  })
-) {
-  throw new Error(
-    "TRUSTED_PROXY_IPS must contain explicit IP addresses or CIDR ranges",
-  );
-}
-app.set("trust proxy", trustedProxyIps?.length ? trustedProxyIps : false);
+app.set(
+  "trust proxy",
+  parseTrustedProxyIps(
+    process.env.TRUSTED_PROXY_IPS,
+    process.env.NODE_ENV === "production",
+  ),
+);
 
 const allowedOrigins = getAllowedOrigins();
 assertJwtConfiguration();
@@ -126,6 +113,8 @@ if (process.env.NODE_ENV === "production") {
     });
   });
 }
+
+startRegistrationChallengeCleanup();
 
 app.listen(PORT, () => {
   console.log(`GarmentBiz API running at http://localhost:${PORT}`);

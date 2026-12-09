@@ -6,7 +6,20 @@ import { materialsApi } from "../../materials/api/materials.api";
 export const productKeys = {
   all: ["products"] as const,
   requirements: (productId: string) => ["products", productId, "material-requirements"] as const,
+  sizes: (productId: string) => ["products", productId, "sizes"] as const,
 };
+
+export function productSizesQueryOptions(productId: string) {
+  return {
+    queryKey: productKeys.sizes(productId),
+    queryFn: async () => (await productsApi.getSizes(productId)).filter((size) => size.isActive),
+    enabled: Boolean(productId),
+  } as const;
+}
+
+export function useProductSizes(productId: string | null) {
+  return useQuery(productSizesQueryOptions(productId ?? ""));
+}
 
 export function useProductMaterialRequirements(productId: string | null) {
   return useQuery({

@@ -100,80 +100,11 @@ test("unknown, inactive and wrong-password logins share the same generic failure
   );
 });
 
-test("registration creates an unverified account and hashed verification token without a session", async (t) => {
-  const records: string[] = [];
-  let storedHash = "";
-  let deliveredToken = "";
-  let transactionOptions: { maxWait?: number; timeout?: number } | undefined;
-  let expectedLanguage = "am";
-  const restoreDelivery = stubMethod(verificationEmailDelivery, "send", (async ({ token }: { token: string }) => { deliveredToken = token; }) as never);
-  const transaction = {
-    user: { create: async (args: { data: { emailVerifiedAt?: Date; language?: string } }) => {
-      records.push("user");
-      assert.equal(args.data.emailVerifiedAt, undefined);
-      assert.equal(args.data.language, expectedLanguage);
-      return { id: "user-1" };
-    } },
-    business: { create: async () => { records.push("business"); return { id: "business-1" }; } },
-    unitOfMeasure: {
-      findMany: async () => [],
-      createMany: async (args: { data: Array<{ businessId: string; name: string; code: string }>; skipDuplicates: boolean }) => {
-        records.push("units");
-        assert.equal(args.skipDuplicates, true);
-        assert.ok(args.data.every((unit) => unit.businessId === "business-1"));
-        assert.deepEqual(args.data.map(({ name, code }) => [name, code]), [
-          ["Meter", "m"], ["Centimeter", "cm"], ["Kilogram", "kg"], ["Gram", "g"],
-          ["Piece", "pcs"], ["Roll", "roll"], ["Cone", "cone"], ["Spool", "spool"], ["Liter", "L"],
-        ]);
-        return { count: args.data.length };
-      },
-    },
-    membership: { create: async (args: { data: { userId: string; businessId: string; role: string } }) => {
-      records.push("membership");
-      assert.deepEqual(args.data, { userId: "user-1", businessId: "business-1", role: "OWNER" });
-      return { id: "membership-1" };
-    } },
-    emailVerificationToken: { create: async (args: { data: { tokenHash: string; createdAt: Date; expiresAt: Date } }) => {
-      records.push("verification-token");
-      storedHash = args.data.tokenHash;
-      assert.match(storedHash, /^[a-f0-9]{64}$/);
-      assert.equal(args.data.expiresAt.getTime() - args.data.createdAt.getTime(), VERIFICATION_TOKEN_DURATION_MS);
-      return { id: "verification-1" };
-    } },
-  };
-  const restore = stubMethod(prisma, "$transaction", (async (
-    callback: (tx: typeof transaction) => Promise<unknown>,
-    options?: { maxWait?: number; timeout?: number },
-  ) => {
-    transactionOptions = options;
-    return callback(transaction);
-  }) as never);
-  t.after(restore);
-  t.after(restoreDelivery);
-
-  const result = await register({
-    fullName: "New User",
-    email: "NEW@example.test",
-    password: "valid test password",
-    businessName: "New Workshop",
-    language: "am",
-  });
-  assert.deepEqual(records, ["user", "business", "units", "membership", "verification-token"]);
-  assert.deepEqual(transactionOptions, { maxWait: 10_000, timeout: 20_000 });
-  assert.deepEqual(result, { emailSent: true });
-  assert.equal(storedHash, hashToken(deliveredToken));
-  assert.equal(deliveredToken.length, 43);
-  assert.equal(JSON.stringify(result).includes(deliveredToken), false);
-
-  expectedLanguage = "en";
-  records.splice(0);
-  await register({
-    fullName: "Default Language User",
-    email: "default-language@example.test",
-    password: "valid test password",
-    businessName: "Default Language Workshop",
-  });
-  assert.deepEqual(records, ["user", "business", "units", "membership", "verification-token"]);
+test("owner registration requires a short-lived email verification proof", async () => {
+  await assert.rejects(
+    register({ fullName: "User", verificationProof: "", password: "valid test password", businessName: "Workshop" }),
+    (error: unknown) => error instanceof AuthError && error.code === "REGISTRATION_PROOF_INVALID",
+  );
 });
 
 test("successful login verifies the password and issues a hashed refresh token", async (t) => {
@@ -323,37 +254,12 @@ test("resending revokes prior outstanding tokens and stores only a new hash", as
   assert.equal(JSON.stringify(createdData).includes(delivered), false);
 });
 
-test("email delivery failure after registration does not return authentication or log the raw token", async (t) => {
-  const records: string[] = [];
-  let rawToken = "";
-  const originalConsoleError = console.error;
-  const logged: unknown[] = [];
-  console.error = (...args: unknown[]) => { logged.push(args); };
-  t.after(() => { console.error = originalConsoleError; });
-  const restoreDelivery = stubMethod(verificationEmailDelivery, "send", (async ({ token, email }: { token: string; email: string }) => {
-    rawToken = token;
-    throw Object.assign(new Error(`smtp failed ${token} ${email} hidden-smtp-secret`), {
-      code: "EAUTH", responseCode: 535, command: "AUTH PLAIN",
-    });
+test("owner registration no longer sends a post-creation verification link", async (t) => {
+  const restoreDelivery = stubMethod(verificationEmailDelivery, "send", (async () => {
+    throw new Error("existing account-verification email must not be used for pre-registration");
   }) as never);
-  const tx = {
-    user: { create: async () => { records.push("user"); return { id: "user-1" }; } },
-    business: { create: async () => { records.push("business"); return { id: "business-1" }; } },
-    unitOfMeasure: { findMany: async () => [], createMany: async () => ({ count: 9 }) },
-    membership: { create: async () => { records.push("membership"); return { id: "membership-1" }; } },
-    emailVerificationToken: { create: async ({ data }: { data: { tokenHash: string } }) => { records.push("token"); assert.match(data.tokenHash, /^[a-f0-9]{64}$/); return { id: "v-1" }; } },
-  };
-  const restoreTx = stubMethod(prisma, "$transaction", (async (callback: (arg: typeof tx) => Promise<unknown>) => callback(tx)) as never);
-  t.after(restoreDelivery); t.after(restoreTx);
-  const result = await register({ fullName: "User", email: "u@example.test", password: "long valid password", businessName: "Workshop" });
-  assert.deepEqual(records, ["user", "business", "membership", "token"]);
-  assert.deepEqual(result, { emailSent: false });
-  assert.equal(JSON.stringify(result).includes(rawToken), false);
-  const serializedLogs = JSON.stringify(logged);
-  assert.match(serializedLogs, /EAUTH/);
-  assert.match(serializedLogs, /535/);
-  assert.match(serializedLogs, /AUTH/);
-  assert.equal(serializedLogs.includes(rawToken), false);
-  assert.equal(serializedLogs.includes("u@example.test"), false);
-  assert.equal(serializedLogs.includes("hidden-smtp-secret"), false);
+  t.after(restoreDelivery);
+  await assert.rejects(register({
+    fullName: "User", verificationProof: "", password: "Valid test password1", businessName: "Workshop",
+  }), (error: unknown) => error instanceof AuthError && error.code === "REGISTRATION_PROOF_INVALID");
 });
