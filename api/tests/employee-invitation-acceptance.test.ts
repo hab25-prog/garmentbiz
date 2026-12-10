@@ -168,7 +168,7 @@ async function expectInvitationError(promise: Promise<unknown>, status: number) 
 
 test("accepting an emailed invitation verifies a new account and creates its assigned membership without a session", async () => {
   const { state, dependencies } = makeHarness();
-  const result = await acceptEmployeeInvitation(token, "a-strong-password-123", dependencies);
+  const result = await acceptEmployeeInvitation(token, "A-strong-password-123", dependencies);
   assert.deepEqual(result, { accepted: true, emailNeedsVerification: false });
   assert.equal(state.userCreateCount, 1);
   assert.equal(state.membershipCreateCount, 1);
@@ -180,6 +180,30 @@ test("accepting an emailed invitation verifies a new account and creates its ass
   assert.equal(state.invitation.acceptedByMembershipId, "employee-membership-1");
   assert.equal("accessToken" in result, false);
   assert.equal("refreshToken" in result, false);
+});
+
+test("new invitation accounts require the same 8-character uppercase lowercase and number policy as registration", async () => {
+  const { state, dependencies } = makeHarness();
+  let hashCalls = 0;
+  const weak = { ...dependencies, hashPassword: async () => { hashCalls += 1; return "should-not-hash"; } };
+  await expectInvitationError(acceptEmployeeInvitation(token, "abcdefg1", weak), 400);
+  assert.equal(hashCalls, 0);
+  assert.equal(state.userCreateCount, 0);
+});
+
+test("existing employee account passwords are not forced through the new-account character-class policy", async () => {
+  const existingUser = {
+    id: "existing-user",
+    email: candidate.email,
+    passwordHash: "argon:abcdefgh",
+    emailVerifiedAt: new Date(),
+    isActive: true,
+  };
+  const { state, dependencies } = makeHarness({ existingUser });
+  const result = await acceptEmployeeInvitation(token, "abcdefgh", dependencies);
+  assert.deepEqual(result, { accepted: true, emailNeedsVerification: false });
+  assert.equal(state.userCreateCount, 0);
+  assert.equal(state.user?.passwordHash, "argon:abcdefgh");
 });
 
 test("existing verified account keeps its password and verification state", async () => {
@@ -232,7 +256,7 @@ test("accepting an emailed invitation verifies an existing unverified account wi
 
 test("expired invitations are marked EXPIRED at or after expiresAt", async () => {
   const { state, dependencies } = makeHarness({ expiresAt: new Date(Date.now() - 1000) });
-  await expectInvitationError(acceptEmployeeInvitation(token, "a-strong-password-123", dependencies), 410);
+  await expectInvitationError(acceptEmployeeInvitation(token, "A-strong-password-123", dependencies), 410);
   assert.equal(state.invitation.status, "EXPIRED");
   assert.ok(state.invitation.expiredAt instanceof Date);
   assert.ok(state.invitation.expiredAt.getTime() >= state.invitation.expiresAt.getTime());
@@ -241,30 +265,30 @@ test("expired invitations are marked EXPIRED at or after expiresAt", async () =>
 
 test("revoked, used, and invalid tokens cannot be accepted", async () => {
   const revoked = makeHarness({ invitationStatus: "REVOKED" });
-  await expectInvitationError(acceptEmployeeInvitation(token, "a-strong-password-123", revoked.dependencies), 410);
+  await expectInvitationError(acceptEmployeeInvitation(token, "A-strong-password-123", revoked.dependencies), 410);
   const accepted = makeHarness({ invitationStatus: "ACCEPTED" });
-  await expectInvitationError(acceptEmployeeInvitation(token, "a-strong-password-123", accepted.dependencies), 409);
+  await expectInvitationError(acceptEmployeeInvitation(token, "A-strong-password-123", accepted.dependencies), 409);
   const invalid = makeHarness();
-  await expectInvitationError(acceptEmployeeInvitation("bad-token", "a-strong-password-123", invalid.dependencies), 400);
+  await expectInvitationError(acceptEmployeeInvitation("bad-token", "A-strong-password-123", invalid.dependencies), 400);
 });
 
 test("email mismatch, inactive employee, and linked profile are rejected", async () => {
   const mismatch = makeHarness({ employeeEmail: "other@example.test" });
-  await expectInvitationError(acceptEmployeeInvitation(token, "a-strong-password-123", mismatch.dependencies), 409);
+  await expectInvitationError(acceptEmployeeInvitation(token, "A-strong-password-123", mismatch.dependencies), 409);
   const inactive = makeHarness({ employeeActive: false });
-  await expectInvitationError(acceptEmployeeInvitation(token, "a-strong-password-123", inactive.dependencies), 409);
+  await expectInvitationError(acceptEmployeeInvitation(token, "A-strong-password-123", inactive.dependencies), 409);
   const linked = makeHarness({ employeeUserId: "already-linked" });
-  await expectInvitationError(acceptEmployeeInvitation(token, "a-strong-password-123", linked.dependencies), 409);
+  await expectInvitationError(acceptEmployeeInvitation(token, "A-strong-password-123", linked.dependencies), 409);
 });
 
 test("a changed inviter role cannot authorize the previously assigned role", async () => {
   const { dependencies } = makeHarness({ inviterRole: "ADMIN", invitationRole: "ADMIN" });
-  await expectInvitationError(acceptEmployeeInvitation(token, "a-strong-password-123", dependencies), 403);
+  await expectInvitationError(acceptEmployeeInvitation(token, "A-strong-password-123", dependencies), 403);
 });
 
 test("a deactivated inviter cannot accept an invitation", async () => {
   const { dependencies } = makeHarness({ inviterActive: false });
-  await expectInvitationError(acceptEmployeeInvitation(token, "a-strong-password-123", dependencies), 403);
+  await expectInvitationError(acceptEmployeeInvitation(token, "A-strong-password-123", dependencies), 403);
 });
 
 test("existing target-business membership is rejected without relinking or changing its role", async () => {
@@ -296,8 +320,8 @@ test("a membership in another business does not block the invited business membe
 test("two simultaneous acceptance attempts produce one success and one consumed-link conflict", async () => {
   const { state, dependencies } = makeHarness();
   const results = await Promise.allSettled([
-    acceptEmployeeInvitation(token, "a-strong-password-123", dependencies),
-    acceptEmployeeInvitation(token, "a-strong-password-123", dependencies),
+    acceptEmployeeInvitation(token, "A-strong-password-123", dependencies),
+    acceptEmployeeInvitation(token, "A-strong-password-123", dependencies),
   ]);
   assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
   assert.equal(results.filter((result) => result.status === "rejected" && result.reason instanceof EmployeeInvitationError && result.reason.status === 409).length, 1);

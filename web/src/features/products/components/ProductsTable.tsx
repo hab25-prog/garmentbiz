@@ -6,6 +6,7 @@ interface ProductsTableProps {
   products: Product[];
   isLoading: boolean;
   onManageRequirements: (product: Product) => void;
+  onManageSizes: (product: Product) => void;
 }
 
 function formatEtbPrice(value: string | null): string {
@@ -15,7 +16,7 @@ function formatEtbPrice(value: string | null): string {
   return `ETB ${amount.toLocaleString("en-ET", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export default function ProductsTable({ products, isLoading, onManageRequirements }: ProductsTableProps) {
+export default function ProductsTable({ products, isLoading, onManageRequirements, onManageSizes }: ProductsTableProps) {
   return (
     <div className="product-table-container">
       <table className="product-table">
@@ -46,7 +47,7 @@ export default function ProductsTable({ products, isLoading, onManageRequirement
               <td><strong className="product-price">{formatEtbPrice(product.basePrice)}</strong></td>
               <td><span className={`product-status ${product.isActive ? "active" : "inactive"}`}><span />{translateCurrent(product.isActive ? "Active" : "Inactive")}</span></td>
               <td>{product._count?.materialRequirements ? `${product._count.materialRequirements} configured` : <span className="product-muted"><LocalizedText text={"Not configured"} /></span>}</td>
-              <td><button type="button" className="product-secondary-button" onClick={() => onManageRequirements(product)}><LocalizedText text={"Manage BOM"} /></button></td>
+              <td><div className="product-table-actions"><button type="button" className="product-secondary-button" onClick={() => onManageRequirements(product)}><LocalizedText text={"Manage BOM"} /></button><button type="button" className="product-secondary-button" onClick={() => onManageSizes(product)}><LocalizedText text={"Manage sizes"} /></button></div></td>
             </tr>
           ))}
         </tbody>

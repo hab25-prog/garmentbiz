@@ -6,6 +6,7 @@ import { useAuth } from "../context/AuthProvider";
 import AuthPageLayout from "../components/AuthPageLayout";
 import { useLanguage } from "../../../app/providers/LanguageProvider";
 import { LanguageSelector } from "../../../app/components/LanguageSelector";
+import PasswordRequirements from "../components/PasswordRequirements";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 type RegistrationStage = "email" | "code" | "details" | "complete";
@@ -222,8 +223,8 @@ export default function RegisterPage() {
                 {fieldError("businessName", "register-business-name-error")}
               </label>
               <label className="auth-field" htmlFor="register-password">{t("Password")}
-                <span className="auth-password-control"><input id="register-password" type={showPassword ? "text" : "password"} autoComplete="new-password" required minLength={8} maxLength={128} value={password} aria-invalid={Boolean(errors.password)} aria-describedby={errors.password ? "register-password-error" : "register-password-help"} onChange={(event) => setPassword(event.target.value)} placeholder={t("At least 8 characters")} /><button className="auth-password-toggle" type="button" aria-label={t(showPassword ? "Hide password" : "Show password")} aria-pressed={showPassword} onClick={() => setShowPassword((value) => !value)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></span>
-                <span id="register-password-help" className="auth-registration-note">{t("Use at least 8 characters with an uppercase letter, a lowercase letter, and a number.")}</span>
+                <span className="auth-password-control"><input id="register-password" type={showPassword ? "text" : "password"} autoComplete="new-password" required minLength={8} maxLength={128} value={password} aria-invalid={Boolean(errors.password)} aria-describedby={errors.password ? "register-password-error" : "register-password-requirements"} onChange={(event) => setPassword(event.target.value)} placeholder={t("At least 8 characters")} /><button className="auth-password-toggle" type="button" aria-label={t(showPassword ? "Hide password" : "Show password")} aria-pressed={showPassword} onClick={() => setShowPassword((value) => !value)}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></span>
+                <PasswordRequirements id="register-password-requirements" password={password} />
                 {fieldError("password", "register-password-error")}
               </label>
               <label className="auth-field" htmlFor="register-confirm-password">{t("Confirm password")}

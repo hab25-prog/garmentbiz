@@ -5,6 +5,7 @@ import { Prisma } from "../../../generated/prisma/client.js";
 import type { UserLanguage } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import { ensureDefaultUnits } from "../units/units.service.js";
+import { isValidNewAccountPassword } from "./password-policy.js";
 import { logVerificationEmailAccepted, logVerificationEmailFailure, registrationCodeEmailDelivery, verificationEmailDelivery } from "./email.service.js";
 import {
   assertJwtConfiguration,
@@ -48,8 +49,7 @@ export function isUserLanguage(value: unknown): value is UserLanguage {
 }
 
 export function isValidRegistrationPassword(password: unknown): password is string {
-  return typeof password === "string" && password.length >= 8 && password.length <= 128 &&
-    /[A-Z]/.test(password) && /[a-z]/.test(password) && /[0-9]/.test(password);
+  return isValidNewAccountPassword(password);
 }
 
 export interface LoginInput {

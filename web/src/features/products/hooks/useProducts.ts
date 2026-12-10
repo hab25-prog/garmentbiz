@@ -7,6 +7,9 @@ export const productKeys = {
   all: ["products"] as const,
   requirements: (productId: string) => ["products", productId, "material-requirements"] as const,
   sizes: (productId: string) => ["products", productId, "sizes"] as const,
+  sizeManagement: (productId: string) => ["products", productId, "sizes", "management"] as const,
+  sizeTemplates: ["products", "size-templates"] as const,
+  sizeRequirements: (productId: string, sizeId: string) => ["products", productId, "sizes", sizeId, "material-requirements"] as const,
 };
 
 export function productSizesQueryOptions(productId: string) {
@@ -19,6 +22,91 @@ export function productSizesQueryOptions(productId: string) {
 
 export function useProductSizes(productId: string | null) {
   return useQuery(productSizesQueryOptions(productId ?? ""));
+}
+
+export function useProductSizesForManagement(productId: string | null) {
+  return useQuery({
+    queryKey: productKeys.sizeManagement(productId ?? ""),
+    queryFn: () => productsApi.getSizes(productId!),
+    enabled: Boolean(productId),
+  });
+}
+
+export function useProductSizeTemplates() {
+  return useQuery({ queryKey: productKeys.sizeTemplates, queryFn: productsApi.getSizeTemplates });
+}
+
+export function useProductSizeRequirements(productId: string | null, sizeId: string | null) {
+  return useQuery({
+    queryKey: productKeys.sizeRequirements(productId ?? "", sizeId ?? ""),
+    queryFn: () => productsApi.getSizeRequirements(productId!, sizeId!),
+    enabled: Boolean(productId && sizeId),
+  });
+}
+
+function useSizeMutation<TVariables, TResult>(mutationFn: (variables: TVariables) => Promise<TResult>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: async (_data, variables) => {
+      const productId = (variables as { productId: string }).productId;
+      // The base sizes key also covers the management query below it.
+      await client.invalidateQueries({ queryKey: productKeys.sizes(productId) });
+    },
+  });
+}
+
+export function useCreateProductSize() {
+  return useSizeMutation(({ productId, label, sortOrder }: { productId: string; label: string; sortOrder?: number }) =>
+    productsApi.createSize(productId, { label, ...(sortOrder !== undefined ? { sortOrder } : {}) }));
+}
+
+export function useUpdateProductSize() {
+  return useSizeMutation(({ productId, sizeId, changes }: { productId: string; sizeId: string; changes: { label?: string; sortOrder?: number; isActive?: boolean } }) =>
+    productsApi.updateSize(productId, sizeId, changes));
+}
+
+export function useDeleteProductSize() {
+  return useSizeMutation(({ productId, sizeId }: { productId: string; sizeId: string }) => productsApi.deleteSize(productId, sizeId));
+}
+
+export function useApplyProductSizeTemplate() {
+  return useSizeMutation(({ productId, templateId, entryIds }: { productId: string; templateId: string; entryIds: string[] }) =>
+    productsApi.applySizeTemplate(productId, templateId, entryIds));
+}
+
+function useSizeRequirementMutation<TVariables>(productIdOf: (variables: TVariables) => string, sizeIdOf: (variables: TVariables) => string, mutationFn: (variables: TVariables) => Promise<unknown>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: async (_data, variables) => {
+      await client.invalidateQueries({ queryKey: productKeys.sizeRequirements(productIdOf(variables), sizeIdOf(variables)) });
+    },
+  });
+}
+
+export function useAddProductSizeRequirement() {
+  return useSizeRequirementMutation(
+    (variables: { productId: string }) => variables.productId,
+    (variables: { sizeId: string }) => variables.sizeId,
+    ({ productId, sizeId, materialId, quantityPerUnit }: { productId: string; sizeId: string; materialId: string; quantityPerUnit: string }) => productsApi.addSizeRequirement(productId, sizeId, { materialId, quantityPerUnit }),
+  );
+}
+
+export function useUpdateProductSizeRequirement() {
+  return useSizeRequirementMutation(
+    (variables: { productId: string }) => variables.productId,
+    (variables: { sizeId: string }) => variables.sizeId,
+    ({ productId, sizeId, requirementId, quantityPerUnit }: { productId: string; sizeId: string; requirementId: string; quantityPerUnit: string }) => productsApi.updateSizeRequirement(productId, sizeId, requirementId, quantityPerUnit),
+  );
+}
+
+export function useRemoveProductSizeRequirement() {
+  return useSizeRequirementMutation(
+    (variables: { productId: string }) => variables.productId,
+    (variables: { sizeId: string }) => variables.sizeId,
+    ({ productId, sizeId, requirementId }: { productId: string; sizeId: string; requirementId: string }) => productsApi.removeSizeRequirement(productId, sizeId, requirementId),
+  );
 }
 
 export function useProductMaterialRequirements(productId: string | null) {

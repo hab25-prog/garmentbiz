@@ -4,6 +4,7 @@ import { ApiError } from "../../../lib/api-client";
 import AuthPageLayout from "../../auth/components/AuthPageLayout";
 import { acceptEmployeeInvitation } from "../api/employee-invitations.api";
 import { useLanguage, translateCurrent } from "../../../app/providers/LanguageProvider";
+import PasswordRequirements from "../../auth/components/PasswordRequirements";
 import "./accept-invitation.css";
 
 type PageState = "form" | "submitting" | "accepted" | "missing" | "unavailable" | "uncertain";
@@ -28,8 +29,8 @@ export default function AcceptInvitationPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (attempt.current || !token) return;
-    if (password.length < 12 || password.length > 128) {
-      setError("Password must be between 12 and 128 characters");
+    if (password.length < 8 || password.length > 128) {
+      setError("Password must be between 8 and 128 characters");
       return;
     }
 
@@ -110,16 +111,21 @@ export default function AcceptInvitationPage() {
               type="password"
               autoComplete="new-password"
               required
-              minLength={12}
+              minLength={8}
               maxLength={128}
               value={password}
               aria-invalid={Boolean(error)}
+              aria-describedby="invitation-password-requirements"
               onChange={(event) => {
                 setPassword(event.target.value);
                 if (error) setError("");
               }}
             />
           </label>
+          <p className="invitation-password-hint">
+            {t("For a new account, use a password that meets all four requirements below.")}
+          </p>
+          <PasswordRequirements id="invitation-password-requirements" password={password} />
           <button className="auth-submit-button" type="submit" disabled={submitting}>
             {submitting ? t("Accepting invitation…") : t("Accept invitation")}
           </button>

@@ -44,3 +44,45 @@ export interface ProductSize {
   updatedAt: string;
   _count?: { orderItemSizes: number };
 }
+
+export interface ProductSizeTemplateEntry {
+  id: string;
+  templateId: string;
+  label: string;
+  normalizedLabel: string;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProductSizeTemplate {
+  id: string;
+  code: string;
+  name: string;
+  sortOrder: number;
+  entries: ProductSizeTemplateEntry[];
+}
+
+export interface ApplyProductSizeTemplateResult {
+  created: ProductSize[];
+  skipped: Array<{
+    templateEntryId: string;
+    label: string;
+    existingSizeId: string;
+    reason: "already_configured" | "inactive_size";
+  }>;
+}
+
+export interface ProductSizeMaterialRequirement {
+  id: string;
+  businessId: string;
+  productSizeId: string;
+  materialId: string;
+  quantityPerUnit: string;
+  material: {
+    id: string;
+    name: string;
+    sku: string | null;
+    unit: { id: string; name: string; code: string };
+  };
+}

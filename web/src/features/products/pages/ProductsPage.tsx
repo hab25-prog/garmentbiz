@@ -3,17 +3,22 @@ import { Package, Plus, RefreshCw, Search } from "lucide-react";
 import ProductForm from "../components/ProductForm";
 import ProductsTable from "../components/ProductsTable";
 import ProductMaterialRequirements from "../components/ProductMaterialRequirements";
+import ProductSizesManager from "../components/ProductSizesManager";
 import { useCreateProduct, useProducts } from "../hooks/useProducts";
 import type { CreateProductInput } from "../types/product.types";
 import type { Product } from "../types/product.types";
 import "./Products.css";
 import { useLanguage, translateCurrent } from "../../../app/providers/LanguageProvider";
+import { useAuth } from "../../auth/context/AuthProvider";
 
 export default function ProductsPage() {
   const { t } = useLanguage();
+  const { membership } = useAuth();
+  const canManageSizes = membership?.role === "OWNER" || membership?.role === "ADMIN";
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState("");
   const [managingProduct, setManagingProduct] = useState<Product | null>(null);
+  const [managingSizesProduct, setManagingSizesProduct] = useState<Product | null>(null);
   const productsQuery = useProducts();
   const createProduct = useCreateProduct();
   const products = productsQuery.data ?? [];
@@ -72,10 +77,11 @@ export default function ProductsPage() {
             </button>
           </div>
         </div>
-        <ProductsTable products={filteredProducts} isLoading={productsQuery.isLoading} onManageRequirements={setManagingProduct} />
+        <ProductsTable products={filteredProducts} isLoading={productsQuery.isLoading} onManageRequirements={setManagingProduct} onManageSizes={setManagingSizesProduct} />
         {!productsQuery.isLoading && products.length > 0 && <div className="product-results-count">{t("Showing")} {filteredProducts.length} {t("of")} {products.length} {t("products")}</div>}
       </section>
       {managingProduct && <ProductMaterialRequirements productId={managingProduct.id} productName={managingProduct.name} onClose={() => setManagingProduct(null)} />}
+      {managingSizesProduct && <ProductSizesManager productId={managingSizesProduct.id} productName={managingSizesProduct.name} canManage={canManageSizes} onClose={() => setManagingSizesProduct(null)} />}
     </div>
   );
 }

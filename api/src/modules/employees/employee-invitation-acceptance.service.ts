@@ -2,6 +2,7 @@ import argon2 from "argon2";
 import { Prisma, type MembershipRole, type PrismaClient } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import { hashToken } from "../auth/auth.security.js";
+import { isValidNewAccountPassword, isValidPasswordLength } from "../auth/password-policy.js";
 import {
   assertRoleAssignment,
   authorizeEmployeeInvitationActor,
@@ -239,6 +240,9 @@ export async function acceptEmployeeInvitation(
   dependencies: AcceptEmployeeInvitationDependencies = {},
 ): Promise<{ accepted: true; emailNeedsVerification: false }> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(rawToken)) throw invalidInvitation();
+  if (!isValidPasswordLength(password)) {
+    throw new EmployeeInvitationError("Password must be between 8 and 128 characters", 400);
+  }
   const database = dependencies.database ?? prisma;
   const tokenHash = hashToken(rawToken);
   const candidate = await database.employeeInvitation.findUnique({
@@ -265,6 +269,12 @@ export async function acceptEmployeeInvitation(
     const isValid = await verify(existingUser.passwordHash, password).catch(() => false);
     if (!isValid) throw new EmployeeInvitationError("The password does not match this GarmentBiz account", 401);
   } else {
+    if (!isValidNewAccountPassword(password)) {
+      throw new EmployeeInvitationError(
+        "Password must be at least 8 characters and include an uppercase letter, a lowercase letter, and a number.",
+        400,
+      );
+    }
     const hash = dependencies.hashPassword ?? ((value: string) => argon2.hash(value, { type: argon2.argon2id }));
     passwordHashForNewUser = await hash(password);
   }

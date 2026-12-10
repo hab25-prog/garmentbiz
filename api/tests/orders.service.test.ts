@@ -102,7 +102,9 @@ test("order creation calculates item totals and generates the business-scoped or
     create: Array<{
       quantity: number;
       sizingMethod: string;
-      sizeQuantities: { create: Array<{ sizeLabelSnapshot: string; quantity: number }> };
+      business: { connect: { id: string } };
+      product: { connect: { businessId_id: { businessId: string; id: string } } };
+      sizeQuantities: { create: Array<Record<string, unknown>> };
       unitPrice: Prisma.Decimal;
       lineTotal: Prisma.Decimal;
     }>;
@@ -110,11 +112,19 @@ test("order creation calculates item totals and generates the business-scoped or
 
   assert.equal(data.orderNo, "ORD-0001");
   assert.equal(String(data.totalAmount), "360");
+  assert.deepEqual(data.business, { connect: { id: "business-a" } });
+  assert.deepEqual(data.customer, { connect: { id: "customer-a" } });
+  assert.equal("businessId" in data, false);
   assert.equal(items.create[0].quantity, 3);
   assert.equal(items.create[0].sizingMethod, "STANDARD");
   assert.deepEqual(items.create[0].sizeQuantities.create, [{
-    businessId: "business-a", productId: "product-a", productSizeId: "size-a", sizeLabelSnapshot: "M", quantity: 3,
+    business: { connect: { id: "business-a" } },
+    productSize: { connect: { businessId_productId_id: { businessId: "business-a", productId: "product-a", id: "size-a" } } },
+    sizeLabelSnapshot: "M",
+    quantity: 3,
   }]);
+  assert.deepEqual(items.create[0].product, { connect: { businessId_id: { businessId: "business-a", id: "product-a" } } });
+  assert.equal("productId" in items.create[0], false);
   assert.equal(String(items.create[0].unitPrice), "120");
   assert.equal(String(items.create[0].lineTotal), "360");
 });
@@ -226,13 +236,16 @@ test("custom order sizing derives quantity and stores centimeter-normalized deci
   });
 
   const data = database.getCreatedOrderData()!;
-  const createdItem = (data.items as { create: Array<{ quantity: number; measurements: { create: Array<Record<string, unknown>> } }> }).create[0]!;
+  const createdItem = (data.items as { create: Array<{ quantity: number; business: { connect: { id: string } }; measurements: { create: Array<Record<string, unknown>> } }> }).create[0]!;
   assert.equal(createdItem.quantity, 2);
+  assert.deepEqual(createdItem.business, { connect: { id: "business-a" } });
   assert.equal(createdItem.measurements.create[0]?.garmentNumber, 1);
   assert.equal(createdItem.measurements.create[0]?.measurementUnit, "METER");
   assert.equal(String(createdItem.measurements.create[0]?.chestCm), "95");
   assert.equal(String(createdItem.measurements.create[0]?.sleeveLengthCm), "62");
   assert.equal(String(createdItem.measurements.create[1]?.waistCm), "72.5");
+  assert.deepEqual(createdItem.measurements.create[0]?.business, { connect: { id: "business-a" } });
+  assert.equal("businessId" in createdItem.measurements.create[0]!, false);
 });
 
 test("order sizing rejects mixed modes, duplicate size IDs, and inconsistent derived quantities", async () => {
@@ -284,15 +297,20 @@ function createStatusTestDatabase(
     status: options.status ?? "PENDING",
     updateCount: options.updateCount ?? 1,
     orderLocks: 0,
+    transactionOptions: undefined as Record<string, unknown> | undefined,
+    orderReadArgs: undefined as Record<string, unknown> | undefined,
+    orderItemsReadArgs: undefined as Record<string, unknown> | undefined,
   };
 
   const tx = {
     $queryRaw: async () => { state.orderLocks += 1; return []; },
     customerOrder: {
-      findFirst: async () =>
-        options.orderExists === false
+      findFirst: async (args: Record<string, unknown>) => {
+        state.orderReadArgs ??= args;
+        return options.orderExists === false
           ? null
-          : { id: "order-a", status: state.status, items: options.items ?? [], customer: {}, batches: options.batches ?? [] },
+          : { id: "order-a", status: state.status, items: options.items ?? [], customer: {}, batches: options.batches ?? [] };
+      },
 
       updateMany: async (args: { data: { status: string } }) => {
         if (state.updateCount === 1) {
@@ -306,11 +324,21 @@ function createStatusTestDatabase(
       count: async () => options.batchCount ?? (options.batches ?? []).filter((batch) => batch.status !== "CANCELLED").length,
       findMany: async () => (options.batches ?? []).filter((batch) => batch.status !== "CANCELLED"),
     },
+    orderItem: {
+      findMany: async (args: Record<string, unknown>) => {
+        state.orderItemsReadArgs = args;
+        return options.items ?? [];
+      },
+    },
   };
 
   const restore = stubMethod(prisma, "$transaction", (async (
     callback: (transaction: typeof tx) => Promise<unknown>,
-  ) => callback(tx)) as never);
+    transactionOptions?: Record<string, unknown>,
+  ) => {
+    state.transactionOptions = transactionOptions;
+    return callback(tx);
+  }) as never);
 
   return { restore, state };
 }
@@ -322,6 +350,9 @@ test("order can move from PENDING to CONFIRMED", async (t) => {
 
   assert.equal(database.state.status, "CONFIRMED");
   assert.equal(result?.status, "CONFIRMED");
+  assert.equal(database.state.transactionOptions?.timeout, 20000);
+  assert.equal(database.state.transactionOptions?.maxWait, 10000);
+  assert.deepEqual(database.state.orderReadArgs?.select, { id: true, status: true });
 });
 
 test("order cannot skip directly from PENDING to IN_PRODUCTION", async (t) => {
@@ -539,6 +570,10 @@ test("order completes when each product quantity is fulfilled across multiple ba
   assert.equal(database.state.status, "COMPLETED");
   assert.equal(result?.status, "COMPLETED");
   assert.equal(database.state.orderLocks, 1);
+  assert.deepEqual(database.state.orderItemsReadArgs, {
+    where: { businessId: "business-a", orderId: "order-a" },
+    select: { id: true, quantity: true, product: { select: { name: true } } },
+  });
 });
 
 test("order completion rejects an incomplete product quantity with useful detail", async (t) => {

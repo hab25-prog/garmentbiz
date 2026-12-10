@@ -1,5 +1,5 @@
 import { apiClient } from "../../../lib/api-client";
-import type { CreateProductInput, Product, ProductMaterialRequirement, ProductSize } from "../types/product.types";
+import type { ApplyProductSizeTemplateResult, CreateProductInput, Product, ProductMaterialRequirement, ProductSize, ProductSizeMaterialRequirement, ProductSizeTemplate } from "../types/product.types";
 import { fetchCsrfToken } from "../../auth/api/auth.api";
 
 export const productsApi = {
@@ -16,6 +16,33 @@ export const productsApi = {
 
   getSizes(productId: string): Promise<ProductSize[]> {
     return apiClient.get<ProductSize[]>(`/api/products/${encodeURIComponent(productId)}/sizes`);
+  },
+  getSizeTemplates(): Promise<ProductSizeTemplate[]> {
+    return apiClient.get<ProductSizeTemplate[]>("/api/products/size-templates");
+  },
+  createSize(productId: string, input: { label: string; sortOrder?: number }): Promise<ProductSize> {
+    return apiClient.post<ProductSize>(`/api/products/${encodeURIComponent(productId)}/sizes`, input);
+  },
+  updateSize(productId: string, sizeId: string, input: { label?: string; sortOrder?: number; isActive?: boolean }): Promise<ProductSize> {
+    return apiClient.patch<ProductSize>(`/api/products/${encodeURIComponent(productId)}/sizes/${encodeURIComponent(sizeId)}`, input);
+  },
+  deleteSize(productId: string, sizeId: string): Promise<{ deleted: boolean }> {
+    return apiClient.delete<{ deleted: boolean }>(`/api/products/${encodeURIComponent(productId)}/sizes/${encodeURIComponent(sizeId)}`);
+  },
+  applySizeTemplate(productId: string, templateId: string, entryIds: string[]): Promise<ApplyProductSizeTemplateResult> {
+    return apiClient.post<ApplyProductSizeTemplateResult>(`/api/products/${encodeURIComponent(productId)}/sizes/apply-template`, { templateId, entryIds });
+  },
+  getSizeRequirements(productId: string, sizeId: string): Promise<ProductSizeMaterialRequirement[]> {
+    return apiClient.get<ProductSizeMaterialRequirement[]>(`/api/products/${encodeURIComponent(productId)}/sizes/${encodeURIComponent(sizeId)}/material-requirements`);
+  },
+  addSizeRequirement(productId: string, sizeId: string, input: { materialId: string; quantityPerUnit: string }): Promise<ProductSizeMaterialRequirement[]> {
+    return apiClient.post<ProductSizeMaterialRequirement[]>(`/api/products/${encodeURIComponent(productId)}/sizes/${encodeURIComponent(sizeId)}/material-requirements`, { requirements: [input] });
+  },
+  updateSizeRequirement(productId: string, sizeId: string, requirementId: string, quantityPerUnit: string): Promise<ProductSizeMaterialRequirement> {
+    return apiClient.patch<ProductSizeMaterialRequirement>(`/api/products/${encodeURIComponent(productId)}/sizes/${encodeURIComponent(sizeId)}/material-requirements/${encodeURIComponent(requirementId)}`, { quantityPerUnit });
+  },
+  removeSizeRequirement(productId: string, sizeId: string, requirementId: string): Promise<{ removed: boolean }> {
+    return apiClient.delete<{ removed: boolean }>(`/api/products/${encodeURIComponent(productId)}/sizes/${encodeURIComponent(sizeId)}/material-requirements/${encodeURIComponent(requirementId)}`);
   },
   async addRequirement(productId: string, input: { materialId: string; quantityPerUnit: string }): Promise<ProductMaterialRequirement> {
     const token = await fetchCsrfToken();

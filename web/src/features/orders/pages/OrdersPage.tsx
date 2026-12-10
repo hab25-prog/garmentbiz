@@ -55,6 +55,10 @@ export default function OrdersPage({ createForCustomerRequest = null, onCreateFo
  const activeCustomers=useMemo(()=>{const customers=(customersQ.data??[]).filter(c=>c.isActive);if(createdCustomer?.isActive&&!customers.some(c=>c.id===createdCustomer.id))customers.push(createdCustomer);return customers;},[customersQ.data,createdCustomer]);
  async function submit(e: React.FormEvent<HTMLFormElement>) {
   e.preventDefault();
+  // React's currentTarget is only guaranteed while the submit event is dispatching.
+  // Snapshot the form before any size-query awaits so STANDARD sizing keeps the submitted fields.
+  const form=e.currentTarget;
+  const formData=new FormData(form);
   if(create.isPending||submissionGuard.current)return;
   submissionGuard.current=true;
   setPreparingOrder(true);
@@ -72,10 +76,9 @@ export default function OrdersPage({ createForCustomerRequest = null, onCreateFo
    const linesForSubmission=applyOrderPriceRole(orderLines,productsQ.data??[],membership?.role);
    const built=buildOrderItems(linesForSubmission,activeSizeIds);
    if(!built.ok){setOrderValidationError(built.error);return;}
-   const fd=new FormData(e.currentTarget);
-   const orderDate=String(fd.get("orderDate")??"");
-   const dueDate=String(fd.get("dueDate")??"");
-   const notes=String(fd.get("notes")??"").trim();
+   const orderDate=String(formData.get("orderDate")??"");
+   const dueDate=String(formData.get("dueDate")??"");
+   const notes=String(formData.get("notes")??"").trim();
    const input:CreateOrderInput={customerId:selectedCustomerId,orderDate:new Date(`${orderDate}T00:00:00`).toISOString(),...(dueDate?{dueDate:new Date(`${dueDate}T00:00:00`).toISOString()}:{}),...(notes?{notes}:{}),items:built.items};
    setOrderValidationError("");
    await create.mutateAsync(input);

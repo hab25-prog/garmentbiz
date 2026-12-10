@@ -11,6 +11,7 @@ import {
 } from "./employee-invitations.service.js";
 import { isMembershipRole } from "../../authorization/permissions.js";
 import { acceptEmployeeInvitation } from "./employee-invitation-acceptance.service.js";
+import { isValidPasswordLength } from "../auth/password-policy.js";
 
 const optionalStringFields = ["phone", "jobTitle"] as const;
 
@@ -139,8 +140,8 @@ export async function acceptEmployeeInvitationController(req: Request, res: Resp
   if (!/^[A-Za-z0-9_-]{43}$/.test(body.token)) {
     return res.status(400).json({ success: false, message: "This invitation link is invalid" });
   }
-  if (body.password.length < 12 || body.password.length > 128) {
-    return res.status(400).json({ success: false, message: "Password must be between 12 and 128 characters" });
+  if (!isValidPasswordLength(body.password)) {
+    return res.status(400).json({ success: false, message: "Password must be between 8 and 128 characters" });
   }
 
   try {

@@ -122,13 +122,14 @@ export async function applyProductSizeTemplateController(req: Request, res: Resp
   try {
     const businessId = authenticatedBusiness(req, res);
     if (!businessId) return;
-    if (!routeId(req.params.productId) || !routeId(req.params.templateId)) {
+    if (!routeId(req.params.productId)) {
       return res.status(400).json({ success: false, message: "A valid product and size template are required" });
     }
     const body = req.body ?? {};
-    if (Object.keys(body).some((key) => key !== "entryIds")) {
+    if (Object.keys(body).some((key) => key !== "templateId" && key !== "entryIds")) {
       return res.status(400).json({ success: false, message: "Unexpected size template application field" });
     }
+    if (!routeId(body.templateId)) return res.status(400).json({ success: false, message: "A valid product and size template are required" });
     if (!Array.isArray(body.entryIds) || body.entryIds.length < 1 || body.entryIds.length > 100 || body.entryIds.some((id: unknown) => !routeId(id))) {
       return res.status(400).json({ success: false, message: "Select between 1 and 100 valid template entry IDs" });
     }
@@ -137,7 +138,7 @@ export async function applyProductSizeTemplateController(req: Request, res: Resp
       return res.status(400).json({ success: false, message: "Duplicate template entry IDs are not allowed" });
     }
 
-    const result = await applyProductSizeTemplate(businessId, req.params.productId, req.params.templateId, entryIds);
+    const result = await applyProductSizeTemplate(businessId, req.params.productId, body.templateId.trim(), entryIds);
     return res.status(201).json({ success: true, message: "Product sizes created from template", data: result });
   } catch (error) {
     return templateError(res, error);

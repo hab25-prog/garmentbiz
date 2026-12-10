@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { prisma } from "../src/database/prisma.js";
+import { applyProductSizeTemplateController } from "../src/modules/products/products.controller.js";
 import {
   applyProductSizeTemplate,
   listProductSizeTemplates,
@@ -128,6 +129,36 @@ test("does not commit partially created sizes when a later insert fails", async 
   t.after(restore);
   await assert.rejects(applyProductSizeTemplate("biz-a", "product-a", "template-a", ["entry-s", "entry-m"]), /simulated insert failure/);
   assert.deepEqual(committed, []);
+});
+
+test("template apply controller reads templateId and entryIds from the documented request body", async (t) => {
+  let selectedTemplateId = "";
+  const tx = {
+    $queryRaw: async () => [{ id: "product-a" }],
+    productSizeTemplate: { findUnique: async ({ where }: { where: { id: string } }) => { selectedTemplateId = where.id; return { id: where.id }; } },
+    productSizeTemplateEntry: { findMany: async () => [{ id: "entry-s", label: "S", normalizedLabel: "s", sortOrder: 1 }] },
+    productSize: { findMany: async () => [], create: async ({ data }: { data: Record<string, unknown> }) => ({ id: "created-size", ...data }) },
+  };
+  const restore = stub(prisma, "$transaction", (async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)) as never);
+  t.after(restore);
+
+  let statusCode = 0;
+  let responseBody: Record<string, unknown> | undefined;
+  const req = {
+    businessPrincipal: { businessId: "biz-a" },
+    params: { productId: "product-a" },
+    body: { templateId: "template-a", entryIds: ["entry-s"] },
+  } as never;
+  const res = {
+    status(code: number) { statusCode = code; return this; },
+    json(body: Record<string, unknown>) { responseBody = body; return this; },
+  } as never;
+
+  await applyProductSizeTemplateController(req, res);
+  assert.equal(statusCode, 201);
+  assert.equal(selectedTemplateId, "template-a");
+  assert.equal(responseBody?.success, true);
+  assert.deepEqual((responseBody?.data as { created: unknown[] }).created.length, 1);
 });
 
 test("concurrent applications serialize on the product lock and create each label once", async (t) => {

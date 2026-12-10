@@ -322,7 +322,8 @@ export async function createOrder(input: CreateOrderInput) {
             const lineTotal = unitPrice.mul(item.quantity);
 
             return {
-              productId: item.productId,
+              business: { connect: { id: input.businessId } },
+              product: { connect: { businessId_id: { businessId: input.businessId, id: item.productId } } },
               quantity: item.quantity,
               sizingMethod: item.sizingMethod,
               unitPrice,
@@ -336,9 +337,16 @@ export async function createOrder(input: CreateOrderInput) {
                       create: item.sizes.map((selectedSize) => {
                         const size = sizeMap.get(selectedSize.productSizeId)!;
                         return {
-                          businessId: input.businessId,
-                          productId: item.productId,
-                          productSizeId: size.id,
+                          business: { connect: { id: input.businessId } },
+                          productSize: {
+                            connect: {
+                              businessId_productId_id: {
+                                businessId: input.businessId,
+                                productId: item.productId,
+                                id: size.id,
+                              },
+                            },
+                          },
                           sizeLabelSnapshot: size.label,
                           quantity: selectedSize.quantity,
                         };
@@ -350,7 +358,7 @@ export async function createOrder(input: CreateOrderInput) {
                 ? {
                     measurements: {
                       create: item.garments.map((garment, index) => ({
-                        businessId: input.businessId,
+                        business: { connect: { id: input.businessId } },
                         garmentNumber: index + 1,
                         measurementUnit: garment.measurementUnit,
                         ...Object.fromEntries(
@@ -372,8 +380,8 @@ export async function createOrder(input: CreateOrderInput) {
 
           return tx.customerOrder.create({
             data: {
-              businessId: input.businessId,
-              customerId: input.customerId,
+              business: { connect: { id: input.businessId } },
+              customer: { connect: { id: input.customerId } },
               orderNo,
               orderDate,
               ...(dueDate ? { dueDate } : {}),
@@ -630,7 +638,7 @@ export async function updateOrderStatus(
 
         const order = await tx.customerOrder.findFirst({
           where: { id: orderId, businessId },
-          select: { id: true, status: true, items: { include: { product: true } } },
+          select: { id: true, status: true },
         });
 
         if (!order) throw new Error("Order not found");
@@ -670,7 +678,12 @@ export async function updateOrderStatus(
             }
           }
 
-          for (const item of order.items) {
+          const orderItems = await tx.orderItem.findMany({
+            where: { businessId, orderId },
+            select: { id: true, quantity: true, product: { select: { name: true } } },
+          });
+
+          for (const item of orderItems) {
             const completed = completedByItem.get(item.id) ?? 0;
             if (completed !== item.quantity) {
               const productName = item.product?.name ?? "Order item";
@@ -695,7 +708,11 @@ export async function updateOrderStatus(
           where: { id: orderId, businessId },
           include: { customer: true, items: { include: { product: true, sizeQuantities: true, measurements: true } }, batches: true },
         });
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        maxWait: 10000,
+        timeout: 20000,
+      });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034" && attempt < 2) continue;
       throw error;
