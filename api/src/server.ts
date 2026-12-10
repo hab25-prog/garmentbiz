@@ -23,7 +23,7 @@ import {
   getAllowedOrigins,
 } from "./modules/auth/auth.security.js";
 import { prisma } from "./database/prisma.js";
-import { parseTrustedProxyIps } from "./config/trusted-proxies.js";
+import { resolveTrustedProxySetting } from "./config/trusted-proxies.js";
 import { startRegistrationChallengeCleanup } from "./modules/auth/auth.service.js";
 
 const app = express();
@@ -31,8 +31,9 @@ const PORT = Number(process.env.PORT) || 5000;
 
 app.set(
   "trust proxy",
-  parseTrustedProxyIps(
+  resolveTrustedProxySetting(
     process.env.TRUSTED_PROXY_IPS,
+    process.env.TRUSTED_PROXY_HOPS,
     process.env.NODE_ENV === "production",
   ),
 );
