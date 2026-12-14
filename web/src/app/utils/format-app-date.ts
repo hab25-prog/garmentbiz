@@ -1,4 +1,5 @@
 import { isLanguage, LANGUAGE_STORAGE_KEY } from "../providers/LanguageProvider";
+import { formatDualCalendarTimestamp, getDualCalendarDate } from "../calendar/calendar-date";
 
 export function getAppDateLocale(): string {
   try {
@@ -16,7 +17,17 @@ export function formatAppDate(
   value: string | number | Date,
   options: Intl.DateTimeFormatOptions = {},
 ): string {
-  const date = value instanceof Date ? value : new Date(value);
-  if (!Number.isFinite(date.getTime())) return "—";
-  return new Intl.DateTimeFormat(getAppDateLocale(), options).format(date);
+  const language = getAppDateLocale().startsWith("am") ? "am" : "en";
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    try {
+      const dual = getDualCalendarDate(value, language);
+      return `${dual.gregorian} · ${dual.ethiopian}`;
+    } catch { return "—"; }
+  }
+  try {
+    const dual = formatDualCalendarTimestamp(value, language);
+    return options.timeStyle || options.hour || options.minute
+      ? `${dual.gregorian} · ${dual.ethiopian} · ${dual.localTime}`
+      : `${dual.gregorian} · ${dual.ethiopian}`;
+  } catch { return "—"; }
 }

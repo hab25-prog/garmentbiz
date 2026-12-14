@@ -1,0 +1,1 @@
+{"code":"import\"dotenv/config\";import{PrismaClient}from\"../../generated/prisma/client.js\";const prisma=new PrismaClient;export{prisma};\n","warnings":[],"map":{"version":3,"mappings":"AAAA,MAAO,gBACP,OAAS,iBAAoB,mCAEtB,MAAM,OAAS,IAAI","names":[],"ignoreList":[],"sources":["/home/hub/Documents/garmentbiz-demo/api/src/database/prisma.ts"],"sourcesContent":[null]}}

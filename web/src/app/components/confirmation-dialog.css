@@ -1,0 +1,99 @@
+.confirmation-backdrop {
+  position: fixed;
+  z-index: 1500;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  background: rgb(15 23 42 / 58%);
+}
+
+.confirmation-dialog {
+  --confirm-accent: var(--primary, #2563eb);
+  width: min(100%, 30rem);
+  padding: 1.35rem;
+  border: 1px solid var(--border, #e5e7eb);
+  border-radius: 1rem;
+  background: var(--surface, #fff);
+  color: var(--text, #172033);
+  box-shadow: 0 24px 70px rgb(15 23 42 / 28%);
+}
+
+.confirmation-danger { --confirm-accent: #b42318; }
+.confirmation-warning { --confirm-accent: #a15c00; }
+
+.confirmation-dialog:focus { outline: none; }
+
+.confirmation-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.confirmation-icon {
+  display: grid;
+  flex: 0 0 2.5rem;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--confirm-accent) 12%, transparent);
+  color: var(--confirm-accent);
+}
+
+.confirmation-heading h2 {
+  margin: 0;
+  color: var(--text, #172033);
+  font-size: 1.1rem;
+  line-height: 1.35;
+}
+
+.confirmation-dialog > p {
+  margin: 1rem 0 1.4rem;
+  color: var(--muted, #667085);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.confirmation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.65rem;
+}
+
+.confirmation-actions button {
+  min-height: 2.65rem;
+  padding: 0.6rem 1rem;
+  border: 1px solid var(--border, #d0d5dd);
+  border-radius: 0.6rem;
+  background: var(--surface, #fff);
+  color: var(--text, #344054);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.confirmation-actions button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--confirm-accent) 35%, transparent);
+  outline-offset: 2px;
+}
+
+.confirmation-actions .confirmation-submit {
+  border-color: var(--confirm-accent);
+  background: var(--confirm-accent);
+  color: #fff;
+}
+
+.confirmation-actions button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+@media (max-width: 480px) {
+  .confirmation-dialog { padding: 1.1rem; }
+  .confirmation-actions { display: grid; grid-template-columns: 1fr 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confirmation-dialog { scroll-behavior: auto; }
+}

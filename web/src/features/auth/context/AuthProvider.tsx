@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   getAuthenticatedProfile,
   login as loginWithApi,
@@ -28,7 +28,9 @@ import type {
   RegisterInput,
 } from "../types/auth.types";
 import { clearAccessToken } from "../../../lib/access-token";
+import { AUTH_SESSION_EXPIRED_EVENT, AUTH_SESSION_REFRESHED_EVENT } from "../../../lib/api-client";
 import { useLanguage } from "../../../app/providers/LanguageProvider";
+import { useTheme } from "../../../app/providers/ThemeProvider";
 
 export type AuthenticationStatus = "initializing" | "authenticated" | "unauthenticated";
 
@@ -64,12 +66,18 @@ interface AuthProviderProps {
 
 export function AuthProvider({ children }: AuthProviderProps) {
   const { setLanguage } = useLanguage();
+  const { setTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const [loggedOut, setLoggedOut] = useState(false);
   const sessionQuery = useQuery({
     queryKey: authSessionQueryKey,
-    queryFn: restoreSession,
+    queryFn: async () => {
+      const restored = await restoreSession();
+      if (restored?.user.theme) setTheme(restored.user.theme);
+      return restored;
+    },
     enabled: !loggedOut,
     retry: false,
     staleTime: Infinity,
@@ -79,6 +87,32 @@ export function AuthProvider({ children }: AuthProviderProps) {
   useEffect(() => {
     if (profile?.user.language) setLanguage(profile.user.language);
   }, [profile?.user.language, setLanguage]);
+  useEffect(() => {
+    if (profile?.user.theme) setTheme(profile.user.theme);
+  }, [profile?.user.theme, setTheme]);
+  useEffect(() => {
+    function handleSessionRefreshed(event: Event) {
+      const refreshedProfile = (event as CustomEvent<AuthenticatedProfile>).detail;
+      if (!refreshedProfile?.user || !refreshedProfile.membership) return;
+      setLoggedOut(false);
+      queryClient.setQueryData<AuthenticatedProfile>(authSessionQueryKey, refreshedProfile);
+    }
+
+    function handleSessionExpired() {
+      clearAccessToken();
+      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== authSessionQueryKey[0] });
+      queryClient.setQueryData<AuthenticatedProfile | null>(authSessionQueryKey, null);
+      setLoggedOut(true);
+      navigate("/login", { replace: true });
+    }
+
+    window.addEventListener(AUTH_SESSION_REFRESHED_EVENT, handleSessionRefreshed);
+    window.addEventListener(AUTH_SESSION_EXPIRED_EVENT, handleSessionExpired);
+    return () => {
+      window.removeEventListener(AUTH_SESSION_REFRESHED_EVENT, handleSessionRefreshed);
+      window.removeEventListener(AUTH_SESSION_EXPIRED_EVENT, handleSessionExpired);
+    };
+  }, [navigate, queryClient]);
   const status: AuthenticationStatus = sessionQuery.isPending && !loggedOut
     ? "initializing"
     : profile
@@ -92,9 +126,15 @@ export function AuthProvider({ children }: AuthProviderProps) {
       user: session.user,
       membership: session.membership,
     });
-    navigate("/app", { replace: true });
+    setLanguage(session.user.language);
+    setTheme(session.user.theme);
+    const requested = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
+    const safePath = requested?.pathname?.startsWith("/") && !requested.pathname.startsWith("//")
+      ? `${requested.pathname}${requested.search ?? ""}${requested.hash ?? ""}`
+      : "/app";
+    navigate(safePath, { replace: true });
     return session;
-  }, [navigate, queryClient]);
+  }, [location.state, navigate, queryClient, setLanguage, setTheme]);
 
   const login = useCallback(async (input: LoginInput) => {
     const session = await loginWithApi(input);

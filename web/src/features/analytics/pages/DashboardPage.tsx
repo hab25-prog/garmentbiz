@@ -2,10 +2,11 @@ import { useMemo, useState } from "react";
 import { ArrowUpRight, Boxes, ClipboardList, Coins, Factory, RefreshCw, ShoppingBag, Users, Wallet } from "lucide-react";
 import { useLanguage } from "../../../app/providers/LanguageProvider";
 import { ApiError } from "../../../lib/api-client";
-import { useExpenseReport, useFinancialDashboard, useMaterialPurchasesReport, useOperationalDashboard, useProductionMaterialCostsReport } from "../hooks/useAnalytics";
+import { useEmployeeDashboard, useExpenseReport, useFinancialDashboard, useMaterialPurchasesReport, useOperationalDashboard, useProductionMaterialCostsReport } from "../hooks/useAnalytics";
 import type { DashboardPeriod, ExpenseCategoryReport, ExpenseMonthReport } from "../types/analytics.types";
 import { dashboardPeriodLabel, formatETB, formatQuantity, periodDateRange } from "../utils/analytics-format";
 import { DonutChart, MoneyBarChart, MoneyComparisonChart, QuantityComparisonChart } from "../components/AnalyticsCharts";
+import { EmployeeDashboard } from "../components/EmployeeDashboard";
 import "../components/analytics.css";
 
 const financialRoles = new Set(["OWNER", "ADMIN", "ACCOUNTANT"]);
@@ -34,6 +35,7 @@ export default function DashboardPage({ role, onRecordExpense, onOpenReports }: 
   const [period, setPeriod] = useState<DashboardPeriod>("month");
   const canOperational = operationalRoles.has(role);
   const canFinancial = financialRoles.has(role);
+  const employeeDashboard = useEmployeeDashboard(role === "EMPLOYEE");
   const dates = useMemo(() => periodDateRange(period), [period]);
   const operational = useOperationalDashboard(period, canOperational);
   const financial = useFinancialDashboard(period, canFinancial);
@@ -64,6 +66,10 @@ export default function DashboardPage({ role, onRecordExpense, onOpenReports }: 
   const expensesCategoryData = expensesByCategory.data?.groupBy === "category"
     ? (expensesByCategory.data as ExpenseCategoryReport).groups.map((item) => ({ label: item.category, value: item.amountETB, display: formatETB(item.amountETB, language) }))
     : [];
+
+  if (role === "EMPLOYEE") {
+    return <EmployeeDashboard data={employeeDashboard.data} isLoading={employeeDashboard.isLoading} error={employeeDashboard.error} onRetry={() => { void employeeDashboard.refetch(); }} />;
+  }
 
   return <main className="analytics-page">
     <header className="analytics-heading"><div><h1>{t("Dashboard")}</h1><p>{t("Workshop operations and recorded financial activity.")}</p></div><div className="analytics-heading-actions"><PeriodSelect period={period} onChange={setPeriod} /><button className="analytics-button" onClick={refresh} disabled={operational.isFetching || financial.isFetching} aria-label={t("Refresh dashboard")}><RefreshCw size={16} aria-hidden="true" /> {t("Refresh")}</button></div></header>

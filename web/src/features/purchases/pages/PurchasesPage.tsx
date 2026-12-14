@@ -50,16 +50,18 @@ export default function PurchasesPage() {
     }
   };
 
-  const handleReceive = async (purchaseId: string) => {
+  const handleReceive = async (purchaseId: string): Promise<boolean> => {
     setReceivingPurchaseId(purchaseId);
 
     try {
       await receiveMutation.mutateAsync(purchaseId);
       toast.success("Purchase received successfully. Inventory has been updated.");
+      return true;
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Failed to receive purchase.",
       );
+      return false;
     } finally {
       setReceivingPurchaseId(null);
     }
@@ -136,6 +138,7 @@ export default function PurchasesPage() {
           type="search"
           className="purchase-search"
           placeholder={translateCurrent("Search by purchase number, supplier, or status...")}
+          aria-label={translateCurrent("Search by purchase number, supplier, or status...")}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />

@@ -1,9 +1,25 @@
 import type { Request, Response } from "express";
 import { getAuthenticatedBusinessId } from "../../middleware/auth.middleware.js";
-import { getOperationalDashboard, type OperationalPeriod } from "./dashboard.service.js";
+import { getEmployeeDashboard, getOperationalDashboard, type OperationalPeriod } from "./dashboard.service.js";
 import { getFinancialDashboard } from "./financial-dashboard.service.js";
 
 const supportedPeriods = new Set<OperationalPeriod>(["today", "week", "month", "year"]);
+
+export async function getEmployeeDashboardController(request: Request, response: Response) {
+  const businessId = getAuthenticatedBusinessId(request);
+  const userId = request.businessPrincipal?.userId;
+  if (!businessId || !userId) {
+    return response.status(401).json({ success: false, message: "Authentication required" });
+  }
+
+  try {
+    const data = await getEmployeeDashboard(businessId, userId);
+    return response.status(200).json({ success: true, data });
+  } catch {
+    console.error("Employee dashboard aggregation failed");
+    return response.status(500).json({ success: false, message: "Unable to load employee dashboard" });
+  }
+}
 
 export async function getOperationalDashboardController(request: Request, response: Response) {
   const businessId = getAuthenticatedBusinessId(request);

@@ -120,7 +120,6 @@
 }
 
 .purchase-form input,
-.purchase-form select,
 .purchase-form textarea,
 .purchase-search {
   width: 100%;
@@ -135,8 +134,7 @@
   font-size: 12px;
 }
 
-.purchase-form input,
-.purchase-form select {
+.purchase-form input {
   height: 40px;
 }
 
@@ -145,7 +143,6 @@
 }
 
 .purchase-form input:focus,
-.purchase-form select:focus,
 .purchase-form textarea:focus,
 .purchase-search:focus {
   border-color: var(--primary);

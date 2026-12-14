@@ -1,6 +1,8 @@
 import { LocalizedText, useLanguage, translateCurrent } from "../../../app/providers/LanguageProvider";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import { useAccessibleDialog } from "../../../app/hooks/useAccessibleDialog";
 import { useBomMaterials, useAddMaterialRequirement, useProductMaterialRequirements, useRemoveMaterialRequirement, useUpdateMaterialRequirement } from "../hooks/useProducts";
+import ConfirmationDialog from "../../../app/components/ConfirmationDialog";
 
 interface ProductMaterialRequirementsProps {
   productId: string;
@@ -12,6 +14,8 @@ const quantityPattern = /^\d+(\.\d{1,3})?$/;
 
 export default function ProductMaterialRequirements({ productId, productName, onClose }: ProductMaterialRequirementsProps) {
   const { t } = useLanguage();
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const { onKeyDown } = useAccessibleDialog({ open: true, dialogRef, onEscape: onClose });
   const requirementsQuery = useProductMaterialRequirements(productId);
   const materialsQuery = useBomMaterials();
   const add = useAddMaterialRequirement();
@@ -23,6 +27,7 @@ export default function ProductMaterialRequirements({ productId, productName, on
   const [validationError, setValidationError] = useState("");
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
+  const [requirementToRemove, setRequirementToRemove] = useState<{ id: string; name: string } | null>(null);
   const materials = (materialsQuery.data ?? []).filter((material) => material.isActive !== false);
   const selectedMaterial = materials.find((material) => material.id === materialId);
 
@@ -53,15 +58,19 @@ export default function ProductMaterialRequirements({ productId, productName, on
   }
 
   async function handleRemove(requirementId: string, name: string) {
-    if (!window.confirm(t("Remove {name} from {product}'s material requirements?", { name, product: productName }))) return;
+    setRequirementToRemove({ id: requirementId, name });
+  }
+
+  async function confirmRemoveRequirement() {
+    if (!requirementToRemove) return;
     setError(""); setFeedback("");
-    try { await remove.mutateAsync({ productId, requirementId }); setFeedback("Material requirement removed."); }
+    try { await remove.mutateAsync({ productId, requirementId: requirementToRemove.id }); setFeedback("Material requirement removed."); setRequirementToRemove(null); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not remove this requirement."); }
   }
 
   return (
     <div className="bom-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="bom-dialog" role="dialog" aria-modal="true" aria-labelledby="bom-title">
+      <section ref={dialogRef} className="bom-dialog" role="dialog" aria-modal="true" aria-labelledby="bom-title" tabIndex={-1} onKeyDown={onKeyDown}>
         <header className="bom-heading"><div><div className="products-eyebrow"><LocalizedText text={"PRODUCT SETUP"} /></div><h2 id="bom-title"><LocalizedText text={"Material requirements"} /></h2><p>{productName} <LocalizedText text={" · quantities are per one finished product and use each material's base unit."} /></p></div><button type="button" className="product-secondary-button" onClick={onClose}><LocalizedText text={"Close"} /></button></header>
         {feedback && <p className="product-success" role="status">{translateCurrent(feedback)}</p>}
         {error && <p className="product-error" role="alert">{error}</p>}
@@ -82,6 +91,15 @@ export default function ProductMaterialRequirements({ productId, productName, on
           <label><LocalizedText text={"Quantity per product "} /><span className="bom-unit-hint">{selectedMaterial ? selectedMaterial.unit.code || selectedMaterial.unit.name : translateCurrent("Base unit")}</span><input inputMode="decimal" value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder={translateCurrent("e.g. 1.250")} aria-describedby="bom-quantity-help" disabled={add.isPending || materials.length === 0} required /><small id="bom-quantity-help"><LocalizedText text={"Use the material's base unit. Up to three decimal places."} /></small></label>
           <button type="submit" className="primary-button" disabled={add.isPending || materials.length === 0}>{translateCurrent(add.isPending ? "Adding…" : "Add requirement")}</button>
         </form>
+        <ConfirmationDialog
+          open={Boolean(requirementToRemove)}
+          variant="danger"
+          title={t("Remove material requirement?")}
+          description={t("Remove {name} from {product}'s material requirements?", { name: requirementToRemove?.name ?? "", product: productName })}
+          confirmLabel={t("Remove")}
+          onCancel={() => setRequirementToRemove(null)}
+          onConfirm={confirmRemoveRequirement}
+        />
       </section>
     </div>
   );

@@ -10,6 +10,9 @@ import { useLanguage } from "../../../app/providers/LanguageProvider";
 import { useAuth } from "../../auth/context/AuthProvider";
 import { useToast } from "../../../app/providers/toast-context";
 import { getAssignableEmployeeInvitationRoles, type EmployeeInvitationRole } from "../api/employee-invitations.api";
+import ConfirmationDialog from "../../../app/components/ConfirmationDialog";
+
+type EmployeeConfirmation = { action: "deactivate" | "reactivate"; employee: Employee };
 
 export default function EmployeesPage() {
   const { t } = useLanguage();
@@ -20,6 +23,7 @@ export default function EmployeesPage() {
   const [showForm, setShowForm] = useState(false);
   const [employeeToEdit, setEmployeeToEdit] = useState<Employee | null>(null);
   const [employeeToInvite, setEmployeeToInvite] = useState<Employee | null>(null);
+  const [employeeConfirmation, setEmployeeConfirmation] = useState<EmployeeConfirmation | null>(null);
   const [invitationRole, setInvitationRole] = useState<EmployeeInvitationRole>("EMPLOYEE");
   const [search, setSearch] = useState("");
   const employeesQuery = useEmployees();
@@ -66,32 +70,30 @@ export default function EmployeesPage() {
     }
   }
 
-  async function handleDeactivate(employee: Employee) {
-    const confirmed = window.confirm(t("Deactivate {name} from this business? Their business access and active sessions will be revoked, pending invitations will be cancelled, and historical records and their GarmentBiz account will be preserved.", { name: employee.fullName }));
-    if (!confirmed || deactivate.isPending) return;
+  function handleDeactivate(employee: Employee) {
+    setEmployeeConfirmation({ action: "deactivate", employee });
+  }
+
+  async function confirmEmployeeAction() {
+    if (!employeeConfirmation) return;
+    const { action, employee } = employeeConfirmation;
     try {
-      await deactivate.mutateAsync(employee.id);
-      toast.success(t("Employee deactivated. Business access was removed and historical records were preserved."));
+      if (action === "deactivate") {
+        await deactivate.mutateAsync(employee.id);
+        toast.success(t("Employee deactivated. Business access was removed and historical records were preserved."));
+      } else {
+        await reactivate.mutateAsync(employee.id);
+        toast.success(t("Employee reactivated. Previously revoked sessions remain revoked."));
+      }
+      setEmployeeConfirmation(null);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("Unable to deactivate this employee."));
+      const fallback = action === "deactivate" ? "Unable to deactivate this employee." : "Unable to reactivate this employee.";
+      toast.error(error instanceof Error ? error.message : t(fallback));
     }
   }
 
-  async function handleReactivate(employee: Employee) {
-    const linkedMembershipMayBeRestored = Boolean(employee.userId);
-    const confirmed = window.confirm(t(
-      linkedMembershipMayBeRestored
-        ? "Reactivate {name}? This restores their business access, but previously revoked sessions remain revoked and they must sign in again."
-        : "Reactivate {name} as an active employee?",
-      { name: employee.fullName },
-    ));
-    if (!confirmed || reactivate.isPending) return;
-    try {
-      await reactivate.mutateAsync(employee.id);
-      toast.success(t("Employee reactivated. Previously revoked sessions remain revoked."));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("Unable to reactivate this employee."));
-    }
+  function handleReactivate(employee: Employee) {
+    setEmployeeConfirmation({ action: "reactivate", employee });
   }
 
   async function handleUpdateEmployee(updates: UpdateEmployeeInput) {
@@ -173,6 +175,20 @@ export default function EmployeesPage() {
           </div>
         </form>
       )}
+
+      <ConfirmationDialog
+        open={Boolean(employeeConfirmation)}
+        variant={employeeConfirmation?.action === "deactivate" ? "danger" : "default"}
+        title={t(employeeConfirmation?.action === "deactivate" ? "Deactivate employee?" : "Reactivate employee?")}
+        description={employeeConfirmation?.action === "deactivate"
+          ? t("Deactivate {name} from this business? Their business access and active sessions will be revoked, pending invitations will be cancelled, and historical records and their GarmentBiz account will be preserved.", { name: employeeConfirmation.employee.fullName })
+          : employeeConfirmation?.employee.userId
+            ? t("Reactivate {name}? This restores their business access, but previously revoked sessions remain revoked and they must sign in again.", { name: employeeConfirmation.employee.fullName })
+            : t("Reactivate {name} as an active employee?", { name: employeeConfirmation?.employee.fullName ?? "" })}
+        confirmLabel={t(employeeConfirmation?.action === "deactivate" ? "Deactivate" : "Reactivate")}
+        onCancel={() => setEmployeeConfirmation(null)}
+        onConfirm={confirmEmployeeAction}
+      />
 
       <section className="employee-directory" aria-label={t("Employee list")}>
         <div className="employee-directory-heading">

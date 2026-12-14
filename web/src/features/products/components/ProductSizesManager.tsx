@@ -4,6 +4,7 @@ import { LocalizedText, translateCurrent, useLanguage } from "../../../app/provi
 import { isPositiveSizeBomQuantity, parseOptionalSizeSortOrder } from "../utils/product-size-management";
 import { useBomMaterials, useAddProductSizeRequirement, useApplyProductSizeTemplate, useCreateProductSize, useDeleteProductSize, useProductSizeRequirements, useProductSizeTemplates, useProductSizesForManagement, useRemoveProductSizeRequirement, useUpdateProductSize, useUpdateProductSizeRequirement } from "../hooks/useProducts";
 import type { ApplyProductSizeTemplateResult, ProductSize, ProductSizeMaterialRequirement, ProductSizeTemplate } from "../types/product.types";
+import ConfirmationDialog from "../../../app/components/ConfirmationDialog";
 
 interface ProductSizesManagerProps {
   productId: string;
@@ -33,6 +34,7 @@ function SizeRequirements({ productId, size, canManage, onError, onSuccess }: {
   const [quantity, setQuantity] = useState("");
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [validation, setValidation] = useState("");
+  const [requirementToRemove, setRequirementToRemove] = useState<ProductSizeMaterialRequirement | null>(null);
   const materials = (materialsQuery.data ?? []).filter((material) => material.isActive !== false);
   const requirements = requirementsQuery.data ?? [];
   const availableMaterials = materials.filter((material) => !requirements.some((requirement) => requirement.materialId === material.id));
@@ -64,11 +66,16 @@ function SizeRequirements({ productId, size, canManage, onError, onSuccess }: {
   }
 
   async function handleRemove(requirement: ProductSizeMaterialRequirement) {
-    if (!window.confirm(t("Remove {name} from this size's material requirements?", { name: requirement.material.name }))) return;
+    setRequirementToRemove(requirement);
+  }
+
+  async function confirmRemoveRequirement() {
+    if (!requirementToRemove) return;
     onError("");
     try {
-      await remove.mutateAsync({ productId, sizeId: size.id, requirementId: requirement.id });
+      await remove.mutateAsync({ productId, sizeId: size.id, requirementId: requirementToRemove.id });
       onSuccess("Size material requirement removed.");
+      setRequirementToRemove(null);
     } catch (cause) { onError(errorText(cause, "Could not remove this requirement.")); }
   }
 
@@ -94,6 +101,15 @@ function SizeRequirements({ productId, size, canManage, onError, onSuccess }: {
       <button type="submit" className="primary-button" disabled={pending || materialsQuery.isLoading || availableMaterials.length === 0}><Plus size={15} />{translateCurrent(add.isPending ? "Adding…" : "Add requirement")}</button>
       {!materialsQuery.isLoading && availableMaterials.length === 0 && <small className="size-no-materials"><LocalizedText text={"No additional active materials are available for this size."} /></small>}
     </form>}
+    <ConfirmationDialog
+      open={Boolean(requirementToRemove)}
+      variant="danger"
+      title={t("Remove material requirement?")}
+      description={t("Remove {name} from this size's material requirements?", { name: requirementToRemove?.material.name ?? "" })}
+      confirmLabel={t("Remove")}
+      onCancel={() => setRequirementToRemove(null)}
+      onConfirm={confirmRemoveRequirement}
+    />
   </section>;
 }
 
@@ -116,6 +132,7 @@ export default function ProductSizesManager({ productId, productName, canManage,
   const [error, setError] = useState("");
   const [validation, setValidation] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [sizeToDelete, setSizeToDelete] = useState<ProductSize | null>(null);
   const [templateResult, setTemplateResult] = useState<ApplyProductSizeTemplateResult | null>(null);
   const pending = create.isPending || update.isPending || remove.isPending || apply.isPending;
   const sizes = sizesQuery.data ?? [];
@@ -183,9 +200,13 @@ export default function ProductSizesManager({ productId, productName, canManage,
 
   async function handleDelete(size: ProductSize) {
     if (size._count?.orderItemSizes) return;
-    if (!window.confirm(t("Delete size {size}? This cannot be undone.", { size: size.label }))) return;
+    setSizeToDelete(size);
+  }
+
+  async function confirmDeleteSize() {
+    if (!sizeToDelete) return;
     setError(""); setFeedback("");
-    try { await remove.mutateAsync({ productId, sizeId: size.id }); setFeedback("Product size deleted."); }
+    try { await remove.mutateAsync({ productId, sizeId: sizeToDelete.id }); setFeedback("Product size deleted."); setSizeToDelete(null); }
     catch (cause) { setError(errorText(cause, "Could not delete this product size.")); }
   }
 
@@ -252,6 +273,15 @@ export default function ProductSizesManager({ productId, productName, canManage,
         {templateResult && <section className="size-template-results" aria-live="polite"><h3><LocalizedText text={"Template application results"} /></h3><p><strong>{templateResult.created.length}</strong> <LocalizedText text={"created"} /> · <strong>{templateResult.skipped.length}</strong> <LocalizedText text={"skipped"} /></p>{templateResult.created.length > 0 && <p><LocalizedText text={"Created sizes:"} /> {templateResult.created.map((size) => size.label).join(", ")}</p>}{templateResult.skipped.length > 0 && <ul>{templateResult.skipped.map((entry) => <li key={entry.templateEntryId}><strong>{entry.label}</strong> — {translateCurrent(entry.reason === "inactive_size" ? "Matching inactive size exists; it was left inactive." : "Matching size already exists.")}</li>)}</ul>}</section>}
       </>}
       {!canManage && <p className="size-readonly-note"><LocalizedText text={"You can view sizes and their material requirements. Contact an owner or administrator to make changes."} /></p>}
+      <ConfirmationDialog
+        open={Boolean(sizeToDelete)}
+        variant="danger"
+        title={t("Delete product size?")}
+        description={t("Delete size {size}? This cannot be undone.", { size: sizeToDelete?.label ?? "" })}
+        confirmLabel={t("Delete")}
+        onCancel={() => setSizeToDelete(null)}
+        onConfirm={confirmDeleteSize}
+      />
     </section>
   </div>;
 }

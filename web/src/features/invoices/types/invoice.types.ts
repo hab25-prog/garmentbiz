@@ -67,6 +67,18 @@ export interface Invoice {
   tax: string;
   totalAmount: string;
   notes: string | null;
+  business?: {
+    name: string;
+    phone: string | null;
+    address: string | null;
+    email: string | null;
+  };
+  customer?: {
+    name: string;
+    phone: string | null;
+    email: string | null;
+    address: string | null;
+  };
   items: InvoiceItem[];
   payments?: InvoicePayment[];
   paymentSummary?: InvoicePaymentSummary;

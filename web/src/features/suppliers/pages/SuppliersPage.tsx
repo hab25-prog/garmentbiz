@@ -78,6 +78,7 @@ export default function SuppliersPage() {
           <Search size={17} />
           <input
             placeholder={t("Search suppliers...")}
+            aria-label={t("Search suppliers...")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />

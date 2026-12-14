@@ -2,7 +2,7 @@ import argon2 from "argon2";
 import { createHmac, randomInt, randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup, resolveMx } from "node:dns/promises";
 import { Prisma } from "../../../generated/prisma/client.js";
-import type { UserLanguage } from "../../../generated/prisma/client.js";
+import type { UserLanguage, UserTheme } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import { ensureDefaultUnits } from "../units/units.service.js";
 import { isValidNewAccountPassword } from "./password-policy.js";
@@ -46,6 +46,10 @@ export interface RegisterInput {
 
 export function isUserLanguage(value: unknown): value is UserLanguage {
   return value === "en" || value === "am";
+}
+
+export function isUserTheme(value: unknown): value is UserTheme {
+  return value === "LIGHT" || value === "DARK" || value === "SYSTEM";
 }
 
 export function isValidRegistrationPassword(password: unknown): password is string {
@@ -681,7 +685,7 @@ export async function getCurrentUser(principal: {
     select: {
       role: true,
       business: { select: { id: true, name: true } },
-      user: { select: { id: true, fullName: true, email: true, language: true } },
+      user: { select: { id: true, fullName: true, email: true, language: true, theme: true } },
     },
   });
   if (!membership) {
@@ -708,6 +712,23 @@ export async function updateUserLanguage(userId: string, language: UserLanguage)
     select: { language: true },
   });
   return user.language;
+}
+
+export async function getUserTheme(userId: string): Promise<UserTheme | null> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { theme: true },
+  });
+  return user?.theme ?? null;
+}
+
+export async function updateUserTheme(userId: string, theme: UserTheme): Promise<UserTheme> {
+  const user = await prisma.user.update({
+    where: { id: userId },
+    data: { theme },
+    select: { theme: true },
+  });
+  return user.theme;
 }
 
 export async function verifyEmail(rawToken: string): Promise<void> {

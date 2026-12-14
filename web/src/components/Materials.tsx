@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Plus, Search, RefreshCw, Package } from "lucide-react";
-import { LocalizedText } from "../app/providers/LanguageProvider";
+import { LocalizedText, translateCurrent } from "../app/providers/LanguageProvider";
 import "./Materials.css";
 
 interface Material {
@@ -195,6 +195,7 @@ export default function Materials() {
           <Search size={17} />
           <input
             placeholder="Search materials..."
+            aria-label={translateCurrent("Search materials...")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />

@@ -8,6 +8,8 @@ import {
   getCurrentUser,
   getUserLanguage,
   isUserLanguage,
+  getUserTheme,
+  isUserTheme,
   isValidRegistrationPassword,
   login,
   refresh,
@@ -18,6 +20,7 @@ import {
   verifyEmail,
   verifyRegistrationEmailCode,
   updateUserLanguage,
+  updateUserTheme,
 } from "./auth.service.js";
 import {
   clearCsrfCookie,
@@ -296,5 +299,32 @@ export async function updateCurrentUserLanguageController(request: Request, resp
     return response.status(200).json({ success: true, data: { language } });
   } catch {
     return response.status(500).json({ success: false, message: "Unable to update language preference" });
+  }
+}
+
+export async function getCurrentUserThemeController(request: Request, response: Response) {
+  const userId = request.authPrincipal?.userId;
+  if (!userId) return response.status(401).json({ success: false, message: "Authentication required" });
+  try {
+    const theme = await getUserTheme(userId);
+    if (!theme) return response.status(404).json({ success: false, message: "User preference not found" });
+    return response.status(200).json({ success: true, data: { theme } });
+  } catch {
+    return response.status(500).json({ success: false, message: "Unable to load theme preference" });
+  }
+}
+
+export async function updateCurrentUserThemeController(request: Request, response: Response) {
+  const userId = request.authPrincipal?.userId;
+  if (!userId) return response.status(401).json({ success: false, message: "Authentication required" });
+  const body = requestBody(request);
+  if (!body || Object.keys(body).length !== 1 || !Object.hasOwn(body, "theme") || !isUserTheme(body.theme)) {
+    return response.status(400).json({ success: false, message: "Theme must be LIGHT, DARK, or SYSTEM" });
+  }
+  try {
+    const theme = await updateUserTheme(userId, body.theme);
+    return response.status(200).json({ success: true, data: { theme } });
+  } catch {
+    return response.status(500).json({ success: false, message: "Unable to update theme preference" });
   }
 }

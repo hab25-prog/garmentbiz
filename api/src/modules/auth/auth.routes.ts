@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   authenticatedCurrentUser,
   getCurrentUserLanguageController,
+  getCurrentUserThemeController,
   getCsrfTokenController,
   loginController,
   logoutController,
@@ -12,6 +13,7 @@ import {
   verifyEmailController,
   verifyRegistrationEmailCodeController,
   updateCurrentUserLanguageController,
+  updateCurrentUserThemeController,
 } from "./auth.controller.js";
 import { authenticate, requireActiveBusinessMembership, requireCsrf } from "../../middleware/auth.middleware.js";
 import {
@@ -38,5 +40,7 @@ router.post("/logout", requireCsrf, logoutController);
 router.get("/me", authenticatedCurrentUser);
 router.get("/me/language", authenticate, requireActiveBusinessMembership, getCurrentUserLanguageController);
 router.patch("/me/language", authenticate, requireActiveBusinessMembership, requireCsrf, updateCurrentUserLanguageController);
+router.get("/me/theme", authenticate, requireActiveBusinessMembership, getCurrentUserThemeController);
+router.patch("/me/theme", authenticate, requireActiveBusinessMembership, requireCsrf, updateCurrentUserThemeController);
 
 export default router;

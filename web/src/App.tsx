@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
   LayoutDashboard,
   Users,
@@ -45,8 +45,10 @@ import ExpensesPage from "./features/expenses/pages/ExpensesPage";
 import SettingsPage from "./features/settings/SettingsPage";
 import DashboardPage from "./features/analytics/pages/DashboardPage";
 import ReportsPage from "./features/analytics/pages/ReportsPage";
+import InvoicePrintPage from "./features/invoices/pages/InvoicePrintPage";
 import { useLanguage, LocalizedText } from "./app/providers/LanguageProvider";
 import garmentbizIcon from "./assets/garmentbiz-icon.svg";
+import { useTheme } from "./app/providers/ThemeProvider";
 const navigation = [
   { title: "MAIN MENU" },
   { name: "Dashboard", icon: LayoutDashboard },
@@ -77,18 +79,25 @@ const navigation = [
 function AppShell() {
   const { user, membership, logout } = useAuth();
   const { t } = useLanguage();
+  const { resolvedTheme, setTheme } = useTheme();
   const [activePage, setActivePage] = useState("Dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== "undefined" && window.matchMedia("(min-width: 801px)").matches,
   );
-  const [darkMode, setDarkMode] = useState(false);
   const [openExpenseFormRequest, setOpenExpenseFormRequest] = useState(false);
-  const [orderCreateRequest, setOrderCreateRequest] = useState<{ requestId: number; customerId: string } | null>(null);
+  const [orderCreateRequest, setOrderCreateRequest] = useState<{ requestId: number; customerId?: string } | null>(null);
   const orderCreateRequestId = useRef(0);
+  const [productionCreateRequest, setProductionCreateRequest] = useState<{ requestId: number; orderId: string } | null>(null);
+  const productionCreateRequestId = useRef(0);
+  const isEmployee = membership?.role === "EMPLOYEE";
+  const employeeAllowedPages = new Set(["Dashboard", "Settings"]);
+  const canManageOrders = ["OWNER", "ADMIN", "MANAGER"].includes(membership?.role ?? "");
+  const canManageProduction = ["OWNER", "ADMIN", "MANAGER", "PRODUCTION_MANAGER"].includes(membership?.role ?? "");
   const canViewExpenses = ["OWNER", "ADMIN", "ACCOUNTANT", "MANAGER"].includes(membership?.role ?? "");
   const canManageExpenses = ["OWNER", "ADMIN", "ACCOUNTANT"].includes(membership?.role ?? "");
 
   function navigateToPage(page: string) {
+    if (isEmployee && !employeeAllowedPages.has(page)) return;
     setActivePage(page);
     if (window.matchMedia("(max-width: 800px)").matches) setSidebarOpen(false);
   }
@@ -99,14 +108,22 @@ function AppShell() {
     navigateToPage("Expenses");
   }
 
-  function openOrderForCustomer(customerId: string) {
+  function openOrderCreation(customerId?: string) {
+    if (isEmployee || !canManageOrders) return;
     orderCreateRequestId.current += 1;
-    setOrderCreateRequest({ requestId: orderCreateRequestId.current, customerId });
+    setOrderCreateRequest({ requestId: orderCreateRequestId.current, ...(customerId ? { customerId } : {}) });
     navigateToPage("Orders");
   }
 
+  function openProductionForOrder(orderId: string) {
+    if (!canManageProduction) return;
+    productionCreateRequestId.current += 1;
+    setProductionCreateRequest({ requestId: productionCreateRequestId.current, orderId });
+    navigateToPage("Production Batches");
+  }
+
   return (
-    <div className={`app-shell ${darkMode ? "dark" : ""}`}>
+    <div className={`app-shell ${resolvedTheme === "dark" ? "dark" : ""}`}>
       <aside className={`sidebar ${sidebarOpen ? "" : "collapsed"}`}>
         <div className="brand">
           <div className="brand-logo">
@@ -121,7 +138,9 @@ function AppShell() {
         </div>
 
         <nav className="sidebar-nav">
-          {navigation.filter((item) => !("name" in item) || !item.name || !["Expenses", "Salaries"].includes(item.name) || canViewExpenses).map((item, index) =>
+          {navigation.filter((item) => isEmployee
+            ? "name" in item && item.name !== undefined && employeeAllowedPages.has(item.name)
+            : !("name" in item) || !item.name || !["Expenses", "Salaries"].includes(item.name) || canViewExpenses).map((item, index) =>
             "title" in item ? (
               sidebarOpen && (
                 <div className="nav-heading" key={index}>
@@ -133,7 +152,9 @@ function AppShell() {
                 key={item.name}
                 className={`nav-item ${activePage === item.name ? "active" : ""}`}
                 onClick={() => navigateToPage(item.name)}
-                title={t(item.name)}>
+                title={t(item.name)}
+                aria-label={t(item.name)}
+                aria-current={activePage === item.name ? "page" : undefined}>
                 <item.icon size={19} />
                 {sidebarOpen && <span>{t(item.name)}</span>}
               </button>
@@ -165,6 +186,9 @@ function AppShell() {
         <header className="topbar">
           <button
             className="icon-button"
+            type="button"
+            aria-label={t(sidebarOpen ? "Close navigation menu" : "Open navigation menu")}
+            title={t(sidebarOpen ? "Close navigation menu" : "Open navigation menu")}
             onClick={() => setSidebarOpen(!sidebarOpen)}>
             <Menu size={21} aria-hidden="true" />
           </button>
@@ -174,14 +198,17 @@ function AppShell() {
           </div>
 
           <div className="topbar-actions">
-            <div className="search-box">
+            {!isEmployee && <div className="search-box">
               <Search size={17} />
               <input placeholder={t("Search anything...")} aria-label={t("Search anything...")} />
-            </div>
+            </div>}
             <button
               className="icon-button"
-              onClick={() => setDarkMode(!darkMode)}>
-              {darkMode ? <Sun size={19} /> : <Moon size={19} />}
+              type="button"
+              aria-label={t(resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme")}
+              title={t(resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme")}
+              onClick={() => setTheme(resolvedTheme === "dark" ? "LIGHT" : "DARK")}>
+              {resolvedTheme === "dark" ? <Sun size={19} aria-hidden="true" /> : <Moon size={19} aria-hidden="true" />}
             </button>
             <div className="user-profile">
               <div className="user-avatar">
@@ -206,7 +233,7 @@ function AppShell() {
           {activePage === "Dashboard" ? (
             <DashboardPage role={membership?.role ?? ""} onRecordExpense={openDashboardExpenseForm} onOpenReports={() => navigateToPage("Reports")} />
           ) : activePage === "Customers" ? (
-            <CustomersPage onCreateOrder={(customer) => openOrderForCustomer(customer.id)} />
+            <CustomersPage onCreateOrder={(customer) => openOrderCreation(customer.id)} />
           ) : activePage === "Employees" ? (
             <EmployeesPage />
           ) : activePage === "Products" ? (
@@ -227,9 +254,14 @@ function AppShell() {
             <OrdersPage
               createForCustomerRequest={orderCreateRequest}
               onCreateForCustomerRequestHandled={() => setOrderCreateRequest(null)}
+              onCreateProduction={(orderId) => openProductionForOrder(orderId)}
             />
           ) : activePage === "Production Batches" ? (
-            <ProductionPage />
+            <ProductionPage
+              onCreateOrder={canManageOrders ? () => openOrderCreation() : undefined}
+              createForOrderRequest={productionCreateRequest}
+              onCreateForOrderRequestHandled={() => setProductionCreateRequest(null)}
+            />
           ) : activePage === "Material Usage" ? (
             <ProductionPage initialDetailTab="Materials" />
           ) : activePage === "Production Costing" ? (
@@ -265,11 +297,18 @@ function AppShell() {
 
 function AuthRoute({ mode }: { mode: "login" | "register" }) {
   const { status } = useAuth();
+  const location = useLocation();
 
   if (status === "initializing") {
     return <Loader />;
   }
-  if (status === "authenticated") return <Navigate to="/app" replace />;
+  if (status === "authenticated") {
+    const from = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
+    const destination = from?.pathname
+      ? `${from.pathname}${from.search ?? ""}${from.hash ?? ""}`
+      : "/app";
+    return <Navigate to={destination} replace />;
+  }
   return mode === "login" ? <LoginPage /> : <RegisterPage />;
 }
 
@@ -289,6 +328,7 @@ function App() {
       <Route path="/register" element={<AuthRoute mode="register" />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
+      <Route path="/app/invoices/:invoiceId" element={<ProtectedRoute><InvoicePrintPage /></ProtectedRoute>} />
       <Route
         path="/app/*"
         element={

@@ -33,6 +33,15 @@ const bad = [
   "Other direct cost must be non-negative with at most 2 decimal places",
   "Markup percentage must be non-negative with at most 2 decimal places",
   "Costed quantity must be a positive whole number",
+  "Standard-sized batches require size allocations",
+  "Size allocation quantities must be positive whole numbers",
+  "Size allocation quantities must equal the planned quantity",
+  "Duplicate size allocations are not allowed",
+  "A selected size does not belong to this order item and business",
+  "Inactive product sizes cannot be allocated to a new batch",
+  "Size allocations are only allowed for standard-sized order items",
+  "A valid order item size is required",
+  "Planned quantity cannot change after standard size allocations are recorded",
 ];
 function business(req: Request, res: Response) {
   return assertRequestedBusiness(
@@ -102,9 +111,22 @@ export async function create(req: Request, res: Response) {
           success: false,
           message: "orderId and positive plannedQuantity are required",
         });
+    if (x.sizeAllocations !== undefined && !Array.isArray(x.sizeAllocations)) {
+      return res.status(400).json({ success: false, message: "sizeAllocations must be an array" });
+    }
+    const sizeAllocations = x.sizeAllocations as unknown[] | undefined;
+    if (sizeAllocations?.some((allocation) =>
+      !allocation || typeof allocation !== "object" || Array.isArray(allocation) ||
+      Object.keys(allocation).some((key) => key !== "orderItemSizeId" && key !== "quantity") ||
+      typeof (allocation as Record<string, unknown>).orderItemSizeId !== "string" ||
+      typeof (allocation as Record<string, unknown>).quantity !== "number",
+    )) {
+      return res.status(400).json({ success: false, message: "Each size allocation requires an orderItemSizeId and whole-number quantity" });
+    }
     const data = await service.createBatch(b, {
       orderId: x.orderId,
       plannedQuantity: x.plannedQuantity,
+      ...(sizeAllocations ? { sizeAllocations: sizeAllocations as service.BatchSizeAllocationInput[] } : {}),
       ...(typeof x.orderItemId === "string"
         ? { orderItemId: x.orderItemId }
         : {}),
@@ -115,6 +137,18 @@ export async function create(req: Request, res: Response) {
     return res.status(201).json({ success: true, data: sanitizeProductionResponse(req, data) });
   } catch (e) {
     return error(res, e, "Failed to create production batch");
+  }
+}
+
+export async function materialSuggestions(req: Request, res: Response) {
+  try {
+    const businessId = business(req, res);
+    if (!businessId) return;
+    const data = await service.getMaterialSuggestions(businessId, typeof req.params.id === "string" ? req.params.id : "");
+    if (!data) return res.status(404).json({ success: false, message: "Production batch not found" });
+    return res.json({ success: true, data });
+  } catch (e) {
+    return error(res, e, "Failed to retrieve material suggestions");
   }
 }
 export async function detail(req: Request, res: Response) {

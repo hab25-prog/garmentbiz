@@ -91,6 +91,7 @@ interface ComponentInput {
 interface MissingSizeBomInput {
   estimateItemOrderItemId: string;
   productId: string;
+  orderItemSizeId: string;
   productSizeId: string;
   sizeLabelSnapshot: string;
 }
@@ -280,6 +281,7 @@ export async function createOrderMaterialEstimate(businessId: string, orderId: s
                 missingSizeBoms.push({
                   estimateItemOrderItemId: item.id,
                   productId: item.productId,
+                  orderItemSizeId: selectedSize.id,
                   productSizeId: selectedSize.productSizeId,
                   sizeLabelSnapshot: selectedSize.sizeLabelSnapshot,
                 });
@@ -464,6 +466,7 @@ export async function createOrderMaterialEstimate(businessId: string, orderId: s
                 estimateId: estimate.id,
                 estimateItemId,
                 productId: missing.productId,
+                orderItemSizeId: missing.orderItemSizeId,
                 productSizeId: missing.productSizeId,
                 sizeLabelSnapshot: missing.sizeLabelSnapshot,
               };

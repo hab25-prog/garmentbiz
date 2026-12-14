@@ -1,4 +1,5 @@
 import { ExpenseCategory, PaymentMethod, Prisma } from "../../../generated/prisma/client.js";
+import { normalizeCalendarDateInput } from "../../shared/ethiopian-calendar.js";
 
 const TIME_ZONE = "Africa/Addis_Ababa";
 const CATEGORY_VALUES = new Set<string>(Object.values(ExpenseCategory));
@@ -122,14 +123,12 @@ function addisLocalToUtc(year: number, month: number, day: number, hour = 0, min
 }
 
 function parseLocalDate(value: unknown, name = "expenseDate"): Date {
-  if (typeof value !== "string") throw new ExpenseRequestError(`${name} must use YYYY-MM-DD format`);
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) throw new ExpenseRequestError(`${name} must use YYYY-MM-DD format`);
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (!validCalendarDate(year, month, day)) throw new ExpenseRequestError(`${name} is not a valid calendar date`);
-  return addisLocalToUtc(year, month, day);
+  let normalized: string;
+  try { normalized = normalizeCalendarDateInput(value); }
+  catch { throw new ExpenseRequestError(`${name} must be a valid Gregorian YYYY-MM-DD string or tagged calendar date`); }
+  const [year, month, day] = normalized.split("-").map(Number);
+  if (!validCalendarDate(year!, month!, day!)) throw new ExpenseRequestError(`${name} is not a valid calendar date`);
+  return addisLocalToUtc(year!, month!, day!);
 }
 
 function parsePeriodMonth(value: unknown, expenseDate: Date): Date {

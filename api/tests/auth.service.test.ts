@@ -139,7 +139,7 @@ test("authenticated profile reads the current user's saved language from members
     return {
       role: "OWNER",
       business: { id: "business-1", name: "Workshop" },
-      user: { id: "user-am", fullName: "Amharic User", email: "user@example.test", language: "am" },
+      user: { id: "user-am", fullName: "Amharic User", email: "user@example.test", language: "am", theme: "SYSTEM" },
     };
   }) as never);
   t.after(restoreMembership);
@@ -150,8 +150,10 @@ test("authenticated profile reads the current user's saved language from members
     fullName: "Amharic User",
     email: "user@example.test",
     language: "am",
+    theme: "SYSTEM",
   });
   assert.equal(JSON.stringify(query).includes('"language":true'), true);
+  assert.equal(JSON.stringify(query).includes('"theme":true'), true);
 });
 
 test("unverified login is rejected after valid password verification", async (t) => {

@@ -1,5 +1,7 @@
+import { useRef } from "react";
 import { LocalizedText, translateCurrent } from "../../../app/providers/LanguageProvider";
 import { formatAppDate } from "../../../app/utils/format-app-date";
+import { useAccessibleDialog } from "../../../app/hooks/useAccessibleDialog";
 import { useCustomerReceivables } from "../hooks/useCustomers";
 import type { Customer } from "../types/customer.types";
 import "./customer-receivables.css";
@@ -26,13 +28,15 @@ interface CustomerReceivablesDialogProps {
 
 export default function CustomerReceivablesDialog({ customer, onClose }: CustomerReceivablesDialogProps) {
   const query = useCustomerReceivables(customer.id);
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const { onKeyDown } = useAccessibleDialog({ open: true, dialogRef, onEscape: onClose });
   const data = query.data;
 
   return (
     <div className="receivables-overlay" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose();
     }}>
-      <section className="receivables-dialog" role="dialog" aria-modal="true" aria-labelledby="receivables-title">
+      <section ref={dialogRef} className="receivables-dialog" role="dialog" aria-modal="true" aria-labelledby="receivables-title" tabIndex={-1} onKeyDown={onKeyDown}>
         <header className="receivables-heading">
           <div>
             <p className="receivables-eyebrow"><LocalizedText text={"CUSTOMER ACCOUNT"} /></p>

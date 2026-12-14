@@ -10,6 +10,7 @@ import type {
   RegistrationEmailProof,
   RegisterInput,
   UserLanguage,
+  UserTheme,
 } from "../types/auth.types";
 
 let refreshRequest: Promise<AuthenticatedSession> | null = null;
@@ -60,9 +61,7 @@ export async function login(input: LoginInput): Promise<AuthenticatedSession> {
 
 async function performRefresh(): Promise<AuthenticatedSession> {
   try {
-    const session = await postWithCsrf<AuthenticatedSession>("/api/auth/refresh");
-    setAccessToken(session.accessToken);
-    return session;
+    return await apiClient.refreshSession();
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) clearAccessToken();
     throw error;
@@ -98,4 +97,12 @@ export function getUserLanguagePreference(): Promise<{ language: UserLanguage }>
 
 export function updateUserLanguagePreference(language: UserLanguage): Promise<{ language: UserLanguage }> {
   return apiClient.patch<{ language: UserLanguage }>("/api/auth/me/language", { language });
+}
+
+export function getUserThemePreference(): Promise<{ theme: UserTheme }> {
+  return apiClient.get<{ theme: UserTheme }>("/api/auth/me/theme");
+}
+
+export function updateUserThemePreference(theme: UserTheme): Promise<{ theme: UserTheme }> {
+  return apiClient.patch<{ theme: UserTheme }>("/api/auth/me/theme", { theme });
 }

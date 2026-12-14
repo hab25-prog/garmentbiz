@@ -16,6 +16,14 @@ export function useOrderInvoice(orderId: string | null) {
   });
 }
 
+export function useInvoice(invoiceId: string | null) {
+  return useQuery({
+    queryKey: invoiceKeys.detail(invoiceId ?? ""),
+    queryFn: () => invoicesApi.getById(invoiceId!),
+    enabled: Boolean(invoiceId),
+  });
+}
+
 function useInvalidateInvoice(orderId: string) {
   const queryClient = useQueryClient();
   return async (invoiceId?: string) => {

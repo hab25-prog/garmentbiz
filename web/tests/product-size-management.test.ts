@@ -39,7 +39,8 @@ test("product size manager exposes role-gated controls, confirmation, statuses, 
   assert.match(component, /role="dialog" aria-modal="true"/);
   assert.match(component, /if \(event\.key === "Escape"\)/);
   assert.match(component, /role="status"/);
-  assert.match(component, /window\.confirm/);
+  assert.match(component, /ConfirmationDialog/);
+  assert.match(component, /confirmDeleteSize/);
   assert.match(component, /canManage &&/);
   assert.match(component, /inactive_size/);
   assert.match(component, /orderItemSizes/);

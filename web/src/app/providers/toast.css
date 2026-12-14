@@ -23,8 +23,8 @@
   padding: 0.9rem 0.85rem;
   border: 1px solid transparent;
   border-radius: 0.75rem;
-  background: #fff;
-  color: #17212b;
+  background: var(--surface, #fff);
+  color: var(--text, #17212b);
   box-shadow: 0 12px 32px rgb(15 23 42 / 18%);
   pointer-events: auto;
   animation: toast-enter 160ms ease-out;
@@ -71,10 +71,10 @@
   cursor: pointer;
 }
 
-.toast-dismiss:hover { background: rgb(15 23 42 / 7%); }
+.toast-dismiss:hover { background: color-mix(in srgb, var(--text, #17212b) 7%, transparent); }
 
 .toast-dismiss:focus-visible {
-  outline: 3px solid #2563a8;
+  outline: 3px solid color-mix(in srgb, var(--primary, #2563eb) 34%, transparent);
   outline-offset: 2px;
 }
 

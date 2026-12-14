@@ -12,6 +12,7 @@ import {
 import { isMembershipRole } from "../../authorization/permissions.js";
 import { acceptEmployeeInvitation } from "./employee-invitation-acceptance.service.js";
 import { isValidPasswordLength } from "../auth/password-policy.js";
+import { normalizeCalendarDateInput } from "../../shared/ethiopian-calendar.js";
 
 const optionalStringFields = ["phone", "jobTitle"] as const;
 
@@ -170,12 +171,15 @@ function validSalary(value: unknown): value is string {
 function parseDate(value: unknown): Date | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year!, month! - 1, day!));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month! - 1 && date.getUTCDate() === day
-    ? date
-    : undefined;
+  try {
+    const [year, month, day] = normalizeCalendarDateInput(value).split("-").map(Number);
+    const date = new Date(0);
+    date.setUTCFullYear(year!, month! - 1, day!);
+    date.setUTCHours(0, 0, 0, 0);
+    return date;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function createEmployeeController(req: Request, res: Response) {
@@ -220,32 +224,11 @@ export async function createEmployeeController(req: Request, res: Response) {
 
     let parsedHireDate: Date | undefined;
     if (hireDate !== undefined && hireDate !== null && hireDate !== "") {
-      if (typeof hireDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(hireDate)) {
+      const date = parseDate(hireDate);
+      if (!date) {
         return res.status(400).json({
           success: false,
-          message: "hireDate must be a valid date in YYYY-MM-DD format",
-        });
-      }
-
-      const dateParts = hireDate.split("-").map(Number);
-      const year = dateParts[0];
-      const month = dateParts[1];
-      const day = dateParts[2];
-      if (year === undefined || month === undefined || day === undefined) {
-        return res.status(400).json({
-          success: false,
-          message: "hireDate must be a valid date in YYYY-MM-DD format",
-        });
-      }
-      const date = new Date(Date.UTC(year, month - 1, day));
-      if (
-        date.getUTCFullYear() !== year ||
-        date.getUTCMonth() !== month - 1 ||
-        date.getUTCDate() !== day
-      ) {
-        return res.status(400).json({
-          success: false,
-          message: "hireDate must be a valid date in YYYY-MM-DD format",
+          message: "hireDate must be a valid Gregorian date string or tagged calendar date",
         });
       }
       parsedHireDate = date;

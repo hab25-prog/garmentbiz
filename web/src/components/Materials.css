@@ -285,8 +285,7 @@
   font-weight: 600;
 }
 
-.material-form-grid input,
-.material-form-grid select {
+.material-form-grid input {
   width: 100%;
   height: 40px;
   padding: 0 11px;
@@ -298,8 +297,7 @@
   font-size: 12px;
 }
 
-.material-form-grid input:focus,
-.material-form-grid select:focus {
+.material-form-grid input:focus {
   border-color: var(--primary);
 }
 

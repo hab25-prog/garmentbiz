@@ -4,6 +4,7 @@ import type { DashboardPeriod } from "../types/analytics.types";
 
 export const analyticsKeys = {
   all: ["analytics"] as const,
+  employee: ["analytics", "employee"] as const,
   operational: (period: DashboardPeriod) => ["analytics", "operational", period] as const,
   financial: (period: DashboardPeriod) => ["analytics", "financial", period] as const,
   summary: (from: string, to: string) => ["analytics", "reports", "summary", from, to] as const,
@@ -12,6 +13,10 @@ export const analyticsKeys = {
   production: (from: string, to: string) => ["analytics", "reports", "production-costs", from, to] as const,
   inventoryValuation: ["analytics", "reports", "inventory-valuation"] as const,
 };
+
+export function useEmployeeDashboard(enabled = true) {
+  return useQuery({ queryKey: analyticsKeys.employee, queryFn: () => analyticsApi.employee(), enabled });
+}
 
 export function useOperationalDashboard(period: DashboardPeriod, enabled = true) {
   return useQuery({ queryKey: analyticsKeys.operational(period), queryFn: () => analyticsApi.operational(period), enabled });

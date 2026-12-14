@@ -1,12 +1,14 @@
 import { LocalizedText, useLanguage, translateCurrent } from "../../../app/providers/LanguageProvider";
 import type { Purchase } from "../types/purchase.types";
 import { formatAppDate } from "../../../app/utils/format-app-date";
+import { useState } from "react";
+import ConfirmationDialog from "../../../app/components/ConfirmationDialog";
 
 interface PurchasesTableProps {
   purchases: Purchase[];
   isReceiving: boolean;
   receivingPurchaseId: string | null;
-  onReceive: (purchaseId: string) => void;
+  onReceive: (purchaseId: string) => Promise<boolean>;
 }
 
 export default function PurchasesTable({
@@ -16,6 +18,8 @@ export default function PurchasesTable({
   onReceive,
 }: PurchasesTableProps) {
   const { t } = useLanguage();
+  const [purchaseToReceiveId, setPurchaseToReceiveId] = useState<string | null>(null);
+  const purchaseToReceive = purchases.find((purchase) => purchase.id === purchaseToReceiveId) ?? null;
   const formatMoney = (amount: string) =>
     new Intl.NumberFormat("en-ET", {
       style: "currency",
@@ -71,15 +75,7 @@ export default function PurchasesTable({
                     <button
                       type="button"
                       disabled={isReceiving}
-                      onClick={() => {
-                        const confirmed = window.confirm(
-                          t("Receive purchase {purchaseNo}? This will add its quantities to inventory.", { purchaseNo: purchase.purchaseNo }),
-                        );
-
-                        if (confirmed) {
-                          onReceive(purchase.id);
-                        }
-                      }}>
+                      onClick={() => setPurchaseToReceiveId(purchase.id)}>
                       {translateCurrent(isReceiving && receivingPurchaseId === purchase.id
                         ? "Receiving..."
                         : "Receive")}
@@ -93,6 +89,17 @@ export default function PurchasesTable({
           )}
         </tbody>
       </table>
+      <ConfirmationDialog
+        open={Boolean(purchaseToReceive)}
+        variant="warning"
+        title={t("Receive purchase?")}
+        description={t("Receive purchase {purchaseNo}? This will add its quantities to inventory.", { purchaseNo: purchaseToReceive?.purchaseNo ?? "" })}
+        confirmLabel={t("Receive")}
+        onCancel={() => setPurchaseToReceiveId(null)}
+        onConfirm={async () => {
+          if (purchaseToReceive && await onReceive(purchaseToReceive.id)) setPurchaseToReceiveId(null);
+        }}
+      />
     </div>
   );
 }

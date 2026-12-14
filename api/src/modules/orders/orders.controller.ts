@@ -15,6 +15,13 @@ import {
   getOrderMaterialEstimates,
 } from "./order-material-estimates.service.js";
 import { createOrderPricingCalculation, getOrderPricing } from "./order-pricing.service.js";
+import { normalizeCalendarDateInput } from "../../shared/ethiopian-calendar.js";
+
+function normalizeOrderDate(value: unknown): string | undefined {
+  if (typeof value === "string") return value.trim(); // Existing clients may send an ISO timestamp.
+  try { return `${normalizeCalendarDateInput(value)}T00:00:00.000Z`; }
+  catch { return undefined; }
+}
 
 function orderEstimateBusiness(req: Request, res: Response) {
   return assertRequestedBusiness(req, res, req.body?.businessId ?? req.query.businessId);
@@ -198,23 +205,19 @@ export async function createOrderController(req: Request, res: Response) {
       });
     }
 
-    if (
-      orderDate !== undefined &&
-      (typeof orderDate !== "string" || !orderDate.trim())
-    ) {
+    const normalizedOrderDate = orderDate === undefined ? undefined : normalizeOrderDate(orderDate);
+    if (orderDate !== undefined && !normalizedOrderDate) {
       return res.status(400).json({
         success: false,
-        message: "Order date must be a valid date string",
+        message: "Order date must be a valid ISO timestamp, Gregorian YYYY-MM-DD, or tagged calendar date",
       });
     }
 
-    if (
-      dueDate !== undefined &&
-      (typeof dueDate !== "string" || !dueDate.trim())
-    ) {
+    const normalizedDueDate = dueDate === undefined ? undefined : normalizeOrderDate(dueDate);
+    if (dueDate !== undefined && !normalizedDueDate) {
       return res.status(400).json({
         success: false,
-        message: "Due date must be a valid date string",
+        message: "Due date must be a valid ISO timestamp, Gregorian YYYY-MM-DD, or tagged calendar date",
       });
     }
 
@@ -275,8 +278,8 @@ export async function createOrderController(req: Request, res: Response) {
     const order = await createOrder({
       businessId,
       customerId: customerId.trim(),
-      ...(orderDate !== undefined ? { orderDate } : {}),
-      ...(dueDate !== undefined ? { dueDate } : {}),
+      ...(normalizedOrderDate !== undefined ? { orderDate: normalizedOrderDate } : {}),
+      ...(normalizedDueDate !== undefined ? { dueDate: normalizedDueDate } : {}),
       ...(notes !== undefined ? { notes: notes.trim() } : {}),
       allowCustomUnitPrice: req.businessPrincipal?.role !== "MANAGER",
       items: items.map((item) => ({

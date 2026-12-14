@@ -433,7 +433,8 @@ function paymentReadDb(options: { businessId?: string; payments?: Array<Record<s
     customerId: "customer-a",
     totalAmount: new D("1.00"),
     status: "PARTIALLY_PAID",
-    customer: { id: "customer-a", name: "Customer A" },
+    business: { name: "Garment House", phone: "+251911000000", address: "Addis Ababa", email: "info@example.com" },
+    customer: { id: "customer-a", name: "Customer A", phone: "+251922000000", email: "customer@example.com", address: "Customer address" },
     order: { id: "order-a" },
     items: [],
     payments: options.payments ?? [],
@@ -511,6 +512,13 @@ test("invoice detail includes safe payment history and a payment summary", async
   assert.equal(String(invoice?.paymentSummary.outstandingBalance), "0.75");
   assert.equal(invoice?.paymentSummary.paymentStatus, "PARTIALLY_PAID");
   assert.equal(invoice?.paymentSummary.currency, "ETB");
+  assert.equal(invoice?.business.name, "Garment House");
+  assert.equal(invoice?.business.phone, "+251911000000");
+  assert.equal(invoice?.customer.name, "Customer A");
+  assert.equal(invoice?.customer.email, "customer@example.com");
+  const args = db.query as { include: { business: { select: Record<string, boolean> }; customer: { select: Record<string, boolean> } } };
+  assert.deepEqual(Object.keys(args.include.business.select).sort(), ["address", "email", "name", "phone"]);
+  assert.deepEqual(Object.keys(args.include.customer.select).sort(), ["address", "email", "name", "phone"]);
   const serialized = JSON.stringify(invoice);
   assert.equal(serialized.includes("idempotencyKey"), false);
   assert.equal(serialized.includes("requestHash"), false);

@@ -165,7 +165,8 @@ export async function getInvoice(businessId: string, invoiceId: string) {
   return prisma.invoice.findFirst({
     where: { id: invoiceId, businessId, customer: { is: { businessId } } },
     include: {
-      customer: true,
+      business: { select: { name: true, phone: true, address: true, email: true } },
+      customer: { select: { name: true, phone: true, email: true, address: true } },
       order: true,
       items: true,
       payments: { where: { businessId }, orderBy: paymentHistoryOrder, select: paymentHistorySelect },

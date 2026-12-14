@@ -23,6 +23,12 @@ enum UserLanguage {
   am
 }
 
+enum UserTheme {
+  LIGHT
+  DARK
+  SYSTEM
+}
+
 enum EmployeeInvitationStatus {
   PENDING
   ACCEPTED
@@ -135,6 +141,7 @@ model User {
   isActive        Boolean      @default(true)
   emailVerifiedAt DateTime?
   language        UserLanguage @default(en)
+  theme           UserTheme    @default(SYSTEM)
 
   memberships             Membership[]
   employeeProfiles        Employee[]
@@ -831,6 +838,7 @@ model OrderItem {
   order             CustomerOrder               @relation(fields: [businessId, orderId], references: [businessId, id], onDelete: Restrict)
   product           Product                     @relation(fields: [businessId, productId], references: [businessId, id], onDelete: Restrict)
   productionBatches ProductionBatch[]
+  productionSizeAllocations ProductionBatchSizeAllocation[]
   materialEstimates OrderMaterialEstimateItem[]
   sizeQuantities    OrderItemSize[]
   measurements      OrderItemMeasurement[]
@@ -858,10 +866,13 @@ model OrderItemSize {
   business    Business    @relation(fields: [businessId], references: [id], onDelete: Restrict)
   orderItem   OrderItem   @relation(fields: [businessId, orderItemId, productId], references: [businessId, id, productId], onDelete: Restrict)
   productSize ProductSize @relation(fields: [businessId, productId, productSizeId], references: [businessId, productId, id], onDelete: Restrict)
+  productionBatchAllocations ProductionBatchSizeAllocation[]
 
   createdAt DateTime @default(now())
 
   @@unique([orderItemId, productSizeId])
+  @@unique([businessId, orderItemId, productId, productSizeId], map: "OrderItemSize_business_item_product_size_key")
+  @@unique([businessId, id, orderItemId, productId, productSizeId], map: "OrderItemSize_business_id_item_product_size_key")
   @@index([businessId, orderItemId])
 }
 
@@ -1041,6 +1052,7 @@ model OrderMaterialEstimateMissingSizeBom {
   estimateId        String
   estimateItemId    String
   productId         String
+  orderItemSizeId   String
   productSizeId     String
   sizeLabelSnapshot String   @db.VarChar(80)
   createdAt         DateTime @default(now())
@@ -1090,14 +1102,39 @@ model ProductionBatch {
   orderItem      OrderItem?                @relation(fields: [orderItemId], references: [id])
   employee       Employee?                 @relation(fields: [employeeId], references: [id])
   materialUsages ProductionMaterialUsage[]
+  sizeAllocations ProductionBatchSizeAllocation[]
   costSheet      ProductionCostSheet?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([businessId, batchNo])
+  @@unique([businessId, orderId, orderItemId, id], map: "ProductionBatch_business_order_item_id_key")
   @@index([businessId, status])
   @@index([orderId])
+}
+
+model ProductionBatchSizeAllocation {
+  id                String @id @default(cuid())
+  businessId        String
+  orderId           String
+  productionBatchId String
+  orderItemId       String
+  productId         String
+  orderItemSizeId   String
+  productSizeId     String
+  sizeLabelSnapshot String @db.VarChar(80)
+  quantity          Int
+
+  productionBatch ProductionBatch @relation(fields: [businessId, orderId, orderItemId, productionBatchId], references: [businessId, orderId, orderItemId, id], onDelete: Restrict, map: "ProductionBatchSizeAllocation_batch_fkey")
+  orderItem       OrderItem       @relation(fields: [businessId, orderId, orderItemId, productId], references: [businessId, orderId, id, productId], onDelete: Restrict, map: "ProductionBatchSizeAllocation_order_item_fkey")
+  orderItemSize   OrderItemSize   @relation(fields: [businessId, orderItemSizeId, orderItemId, productId, productSizeId], references: [businessId, id, orderItemId, productId, productSizeId], onDelete: Restrict, map: "ProductionBatchSizeAllocation_order_item_size_fkey")
+
+  createdAt DateTime @default(now())
+
+  @@unique([businessId, productionBatchId, productSizeId], map: "ProductionBatchSizeAllocation_batch_size_key")
+  @@index([businessId, productionBatchId], map: "ProductionBatchSizeAllocation_business_batch_idx")
+  @@index([businessId, orderItemId, productSizeId], map: "ProductionBatchSizeAllocation_business_item_size_idx")
 }
 
 model ProductionMaterialUsage {

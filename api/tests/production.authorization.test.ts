@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Request, Response } from "express";
 import { prisma } from "../src/database/prisma.js";
+import { requirePermission } from "../src/middleware/authorization.middleware.js";
 import { list } from "../src/modules/production/production.controller.js";
 
 function stubMethod(target: object, name: string, replacement: (...args: never[]) => unknown) {
@@ -110,3 +111,16 @@ for (const role of ["OWNER", "ADMIN"]) {
     assert.deepEqual(body.data[0]?.employee, fullEmployee);
   });
 }
+
+test("production.read permission gate rejects an EMPLOYEE and allows a production manager", async () => {
+  const gate = requirePermission("production.read");
+  for (const role of ["EMPLOYEE", "PRODUCTION_MANAGER"]) {
+    const principal = { userId: "user-1", membershipId: "membership-1", businessId: "business-1" };
+    const request = { authPrincipal: principal, businessPrincipal: { ...principal, role } } as unknown as Request;
+    const { response, state } = responseMock();
+    let nextCalled = false;
+    await gate(request, response, (() => { nextCalled = true; }) as never);
+    assert.equal(nextCalled, role === "PRODUCTION_MANAGER");
+    if (role === "EMPLOYEE") assert.equal(state.statusCode, 403);
+  }
+});

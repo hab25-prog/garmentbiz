@@ -115,6 +115,7 @@ test("order creation calculates item totals and generates the business-scoped or
   assert.deepEqual(data.business, { connect: { id: "business-a" } });
   assert.deepEqual(data.customer, { connect: { id: "customer-a" } });
   assert.equal("businessId" in data, false);
+  assert.equal("status" in data, false, "order creation must use the schema's PENDING default, not auto-confirm");
   assert.equal(items.create[0].quantity, 3);
   assert.equal(items.create[0].sizingMethod, "STANDARD");
   assert.deepEqual(items.create[0].sizeQuantities.create, [{

@@ -7,6 +7,7 @@ export type MembershipRoleValue = MembershipRoleType;
 export const PERMISSIONS = [
   "dashboard.operational.read",
   "dashboard.financial.read",
+  "dashboard.employee.read",
   "reports.operational.read",
   "reports.financial.read",
   "customers.read",
@@ -142,7 +143,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<MembershipRoleType, readonly Perm
     "employees.read.basic",
     "personal.settings.manage",
   ],
-  [MembershipRole.EMPLOYEE]: ["personal.settings.manage"],
+  [MembershipRole.EMPLOYEE]: ["dashboard.employee.read", "personal.settings.manage"],
 };
 
 const validRoles = new Set<string>(Object.values(MembershipRole));

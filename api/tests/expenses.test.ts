@@ -341,6 +341,16 @@ test("Addis date and month boundaries normalize to local midnight instants", () 
   assert.equal(custom.periodMonth.toISOString(), "2026-09-30T21:00:00.000Z");
 });
 
+test("tagged Ethiopian expense dates are converted and validated by the API", () => {
+  const result = parseCreateExpense(createPayload({
+    expenseDate: { calendar: "ETHIOPIAN", year: 2019, month: 4, day: 2 },
+  }));
+  assert.equal(result.expenseDate.toISOString(), "2026-12-10T21:00:00.000Z");
+  assert.throws(() => parseCreateExpense(createPayload({
+    expenseDate: { calendar: "ETHIOPIAN", year: 2016, month: 13, day: 6 },
+  })), ExpenseRequestError);
+});
+
 test("MANAGER is read-only, OWNER can manage, and EMPLOYEE has no access", async () => {
   const makeResponse = () => ({ status(code: number) { this.code = code; return this; }, json(_body: unknown) { return this; }, code: undefined as number | undefined }) as unknown as Response;
   const request = (role: string) => ({ businessPrincipal: { role } } as unknown as Request);

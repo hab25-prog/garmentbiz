@@ -8,12 +8,14 @@ export type MembershipRole =
   | "EMPLOYEE";
 
 export type UserLanguage = "en" | "am";
+export type UserTheme = "LIGHT" | "DARK" | "SYSTEM";
 
 export interface AuthenticatedUser {
   id: string;
   fullName: string;
   email: string;
   language: UserLanguage;
+  theme: UserTheme;
 }
 
 export interface BusinessMembership {

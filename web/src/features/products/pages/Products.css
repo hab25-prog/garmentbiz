@@ -41,8 +41,8 @@
 .product-identity > div > span { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .product-avatar, .product-empty-icon { display: grid; flex: 0 0 auto; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--product-soft); color: var(--product-accent); }
 .product-category { color: var(--muted); white-space: nowrap; }
-.product-category svg { color: #94a3b8; }
-.product-muted { color: #9ca3af; }
+.product-category svg { color: var(--muted, #94a3b8); }
+.product-muted { color: var(--muted, #9ca3af); }
 .product-price { color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .product-status { display: inline-flex; align-items: center; gap: 6px; border-radius: 20px; padding: 5px 9px; font-size: 10px; font-weight: 600; }
 .product-status > span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -80,7 +80,8 @@
 .bom-add-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 13px; padding-top: 17px; border-top: 1px solid var(--border); }
 .bom-add-form h3 { grid-column: 1 / -1; margin: 0; font-size: 14px; }
 .bom-add-form label { display: grid; gap: 7px; color: var(--muted); font-size: 11px; font-weight: 600; }
-.bom-add-form input, .bom-add-form select { min-width: 0; height: 39px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; }
+.bom-add-form input { min-width: 0; height: 39px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; }
+.bom-add-form select { min-width: 0; width: 100%; }
 .bom-add-form button { justify-self: end; }
 .bom-unit-hint { color: var(--product-accent); font-weight: 500; }
 .size-manager-overlay { z-index: 31; }
@@ -100,7 +101,8 @@
 .size-card-label > small { width: 100%; color: var(--muted); font-size: 10px; }
 .size-edit-fields { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(90px, .65fr) auto; align-items: end; gap: 9px; }
 .size-edit-fields > label, .size-requirement-add > label, .size-add-form > label, .size-template-select { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 10px; font-weight: 600; }
-.size-edit-fields input, .size-requirement-add input, .size-requirement-add select, .size-add-form input, .size-template-select select { width: 100%; min-width: 0; height: 37px; padding: 8px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: 11px; }
+.size-edit-fields input, .size-requirement-add input, .size-add-form input { width: 100%; min-width: 0; height: 37px; padding: 8px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: 11px; }
+.size-requirement-add select, .size-template-select select { width: 100%; min-width: 0; }
 .size-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .size-row-actions .product-secondary-button { padding: 8px 9px; }
 .size-delete-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid #fecaca; border-radius: 7px; padding: 8px 9px; background: #fff7f7; color: #b91c1c; font-size: 10px; cursor: pointer; }

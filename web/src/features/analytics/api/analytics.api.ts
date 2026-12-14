@@ -1,6 +1,6 @@
 import { apiClient } from "../../../lib/api-client";
 import type {
-  DashboardPeriod, ExpenseReport, FinancialDashboard, FinancialSummaryReport,
+  DashboardPeriod, EmployeeDashboard, ExpenseReport, FinancialDashboard, FinancialSummaryReport,
   InventoryValuationReport, MaterialPurchasesReport, OperationalDashboard,
   ProductionMaterialCostsReport,
 } from "../types/analytics.types";
@@ -11,6 +11,9 @@ function dateQuery(from: string, to: string) {
 }
 
 export const analyticsApi = {
+  employee() {
+    return apiClient.get<EmployeeDashboard>("/api/dashboard/employee");
+  },
   operational(period: DashboardPeriod) {
     return apiClient.get<OperationalDashboard>(`/api/dashboard/operational?period=${period}`);
   },

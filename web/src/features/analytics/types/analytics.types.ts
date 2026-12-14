@@ -1,5 +1,19 @@
 export type DashboardPeriod = "today" | "week" | "month" | "year";
 
+export interface EmployeeDashboard {
+  employee: { fullName: string; jobTitle: string | null } | null;
+  summary: { assignedBatchCount: number; activeBatchCount: number; plannedQuantity: number; completedQuantity: number };
+  assignedBatches: Array<{
+    id: string;
+    batchNo: string;
+    status: "PLANNED" | "IN_PROGRESS" | "COMPLETED";
+    productName: string | null;
+    plannedQuantity: number;
+    completedQuantity: number;
+    sizeAllocations: Array<{ sizeLabelSnapshot: string; quantity: number }>;
+  }>;
+}
+
 export interface OperationalDashboard {
   period: { key: DashboardPeriod; timeZone: string; start: string; endExclusive: string };
   orders: { active: number; dueToday: number; overdue: number; createdDuringPeriod: number; byStatus: Record<string, number> };

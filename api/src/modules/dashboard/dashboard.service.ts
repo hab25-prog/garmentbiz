@@ -224,3 +224,53 @@ export async function getOperationalDashboard(
     },
   };
 }
+
+/** Returns only work assigned to the employee linked to this authenticated user. */
+export async function getEmployeeDashboard(businessId: string, userId: string) {
+  const employee = await prisma.employee.findFirst({
+    where: { businessId, userId, isActive: true },
+    select: { id: true, fullName: true, jobTitle: true },
+  });
+
+  if (!employee) {
+    return {
+      employee: null,
+      summary: { assignedBatchCount: 0, activeBatchCount: 0, plannedQuantity: 0, completedQuantity: 0 },
+      assignedBatches: [],
+    };
+  }
+
+  const batches = await prisma.productionBatch.findMany({
+    where: { businessId, employeeId: employee.id, status: { not: "CANCELLED" } },
+    orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+    select: {
+      id: true,
+      batchNo: true,
+      status: true,
+      plannedQuantity: true,
+      completedQuantity: true,
+      orderItem: { select: { product: { select: { name: true } } } },
+      sizeAllocations: { select: { sizeLabelSnapshot: true, quantity: true }, orderBy: { sizeLabelSnapshot: "asc" } },
+    },
+  });
+
+  const activeBatchCount = batches.filter((batch) => batch.status === "PLANNED" || batch.status === "IN_PROGRESS").length;
+  return {
+    employee,
+    summary: {
+      assignedBatchCount: batches.length,
+      activeBatchCount,
+      plannedQuantity: batches.reduce((total, batch) => total + batch.plannedQuantity, 0),
+      completedQuantity: batches.reduce((total, batch) => total + batch.completedQuantity, 0),
+    },
+    assignedBatches: batches.map((batch) => ({
+      id: batch.id,
+      batchNo: batch.batchNo,
+      status: batch.status,
+      productName: batch.orderItem?.product.name ?? null,
+      plannedQuantity: batch.plannedQuantity,
+      completedQuantity: batch.completedQuantity,
+      sizeAllocations: batch.sizeAllocations,
+    })),
+  };
+}

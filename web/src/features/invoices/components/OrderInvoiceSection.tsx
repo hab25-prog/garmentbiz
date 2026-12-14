@@ -1,6 +1,7 @@
 import { LocalizedText, translateCurrent } from "../../../app/providers/LanguageProvider";
 import { formatAppDate } from "../../../app/utils/format-app-date";
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { useCreateOrderInvoice, useIssueInvoice, useOrderInvoice, useRecordInvoicePayment } from "../hooks/useOrderInvoice";
 import { usePendingPaymentStorage } from "../hooks/usePendingPaymentStorage";
 import type { CreateInvoicePaymentInput, Invoice } from "../types/invoice.types";
@@ -13,6 +14,7 @@ import {
   type PendingPaymentSubmission,
 } from "../utils/payment-retry-storage";
 import "./order-invoice-section.css";
+import "./invoice-open-print.css";
 
 const money = new Intl.NumberFormat("en-ET", {
   style: "currency",
@@ -198,6 +200,9 @@ export default function OrderInvoiceSection({ orderId }: { orderId: string }) {
       {invoice && (
         <>
           <div className="invoice-title-row"><strong>{invoice.invoiceNo}</strong><span>{translateCurrent(invoice.status.replaceAll("_", " "))}</span></div>
+          <Link className="invoice-open-print" to={`/app/invoices/${encodeURIComponent(invoice.id)}`}>
+            <LocalizedText text={"Open printable invoice"} />
+          </Link>
           <InvoiceSnapshot invoice={invoice} />
           {pendingPaymentNotice && (
             <div className="invoice-pending-payment" role="status">

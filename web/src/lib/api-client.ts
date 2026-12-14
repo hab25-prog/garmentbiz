@@ -1,5 +1,6 @@
 import { environment } from "../config/environment";
-import { getAccessToken } from "./access-token";
+import type { AuthenticatedProfile, AuthenticatedSession } from "../features/auth/types/auth.types";
+import { clearAccessToken, getAccessToken, setAccessToken } from "./access-token";
 
 interface ApiResponse<T> {
   success: boolean;
@@ -28,8 +29,71 @@ export class ApiError extends Error {
   }
 }
 
+export const AUTH_SESSION_REFRESHED_EVENT = "garmentbiz:auth-session-refreshed";
+export const AUTH_SESSION_EXPIRED_EVENT = "garmentbiz:auth-session-expired";
+
 let csrfToken: string | null = null;
 let csrfTokenRequest: Promise<string> | null = null;
+let authRefreshRequest: Promise<AuthenticatedSession> | null = null;
+
+function publishAuthEvent<T>(name: string, detail?: T): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(name, { detail }));
+}
+
+async function refreshAuthenticatedSession(): Promise<AuthenticatedSession> {
+  const performRefresh = () => request<AuthenticatedSession>(
+    "/api/auth/refresh",
+    { method: "POST", authenticated: false },
+    true,
+    false,
+  );
+
+  // Web Locks also serialize refresh-token rotation between same-origin tabs.
+  // The in-memory promise below covers parallel requests within this tab.
+  if (typeof navigator !== "undefined" && navigator.locks?.request) {
+    return navigator.locks.request("garmentbiz-auth-refresh", performRefresh);
+  }
+  return performRefresh();
+}
+
+function getRefreshedSession(): Promise<AuthenticatedSession> {
+  if (!authRefreshRequest) {
+    authRefreshRequest = refreshAuthenticatedSession().finally(() => {
+      authRefreshRequest = null;
+    });
+  }
+  return authRefreshRequest;
+}
+
+async function refreshCurrentSession(): Promise<AuthenticatedSession> {
+  const session = await getRefreshedSession();
+  if (!session.accessToken || !session.user || !session.membership) {
+    throw new ApiError("The server returned an invalid refreshed session.", 500);
+  }
+  setAccessToken(session.accessToken);
+  const profile: AuthenticatedProfile = { user: session.user, membership: session.membership };
+  publishAuthEvent(AUTH_SESSION_REFRESHED_EVENT, profile);
+  return session;
+}
+
+async function retryAfterAuthRefresh<T>(
+  endpoint: string,
+  options: ApiRequestOptions,
+  retryCsrf: boolean,
+): Promise<T> {
+  try {
+    await refreshCurrentSession();
+    return await request<T>(endpoint, options, retryCsrf, false);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      clearAccessToken();
+      publishAuthEvent(AUTH_SESSION_EXPIRED_EVENT);
+      throw new ApiError("Your session has expired. Please sign in again.", 401);
+    }
+    throw error;
+  }
+}
 
 function responseMessage(result: unknown): string | undefined {
   if (
@@ -115,6 +179,7 @@ async function request<T>(
   endpoint: string,
   options: ApiRequestOptions = {},
   retryCsrf = true,
+  retryAuth = true,
 ): Promise<T> {
   const { authenticated = true, responseFormat = "data", ...fetchOptions } = options;
   const method = (fetchOptions.method ?? "GET").toUpperCase();
@@ -142,6 +207,12 @@ async function request<T>(
     // Browser/network errors can contain implementation details. Keep those in developer logs only.
     console.error("API request could not reach the server", error);
     throw new ApiError(userMessage(0), 0);
+  }
+
+  if (response.status === 401 && authenticated && endpoint !== "/api/auth/refresh") {
+    if (retryAuth) return retryAfterAuthRefresh<T>(endpoint, options, retryCsrf);
+    clearAccessToken();
+    publishAuthEvent(AUTH_SESSION_EXPIRED_EVENT);
   }
 
   let result: unknown;
@@ -180,6 +251,10 @@ async function request<T>(
 }
 
 export const apiClient = {
+  refreshSession(): Promise<AuthenticatedSession> {
+    return refreshCurrentSession();
+  },
+
   getCsrfToken(): Promise<string> {
     return loadCsrfToken();
   },
