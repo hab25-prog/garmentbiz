@@ -487,6 +487,7 @@ Object.assign(amharic, {
   Abbreviation: "ምህፃረ ቃል",
   Accessory: "መለዋወጫ",
   "Accounting month": "የሂሳብ ወር",
+  "Accounting month (Gregorian)": "የግሪጎሪያን የሂሳብ ወር",
   Action: "እርምጃ",
   "Active batches": "ንቁ ባቾች",
   "Active materials": "ንቁ ጥሬ ዕቃዎች",

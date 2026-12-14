@@ -9,6 +9,9 @@ import { clearExpenseCreateRetry, normalizeExpenseCreateRequest, prepareExpenseC
 import ExpenseDetailDialog from "../components/ExpenseDetailDialog";
 import ExpenseForm from "../components/ExpenseForm";
 import ExpenseTable from "../components/ExpenseTable";
+import { CalendarDateField } from "../../../app/components/CalendarDateField";
+import { DualCalendarMonthDisplay } from "../../../app/components/DualCalendarMonthDisplay";
+import { calendarInputToGregorian } from "../../../app/calendar/calendar-date";
 import "./expenses.css";
 
 const viewRoles = new Set(["OWNER", "ADMIN", "ACCOUNTANT", "MANAGER"]);
@@ -260,15 +263,16 @@ function ExpensesWorkspace({
           </label>
           <label>
             <span><LocalizedText text={"From date"} /></span>
-            <input type="date" value={filters.fromDate ?? ""} onChange={(event) => updateFilter("fromDate", event.target.value || undefined)} />
+            <CalendarDateField label={translateCurrent("From date")} value={filters.fromDate ? typeof filters.fromDate === "string" ? filters.fromDate : calendarInputToGregorian(filters.fromDate) : ""} onChange={(value) => updateFilter("fromDate", value || undefined)} />
           </label>
           <label>
             <span><LocalizedText text={"To date"} /></span>
-            <input type="date" value={filters.toDate ?? ""} onChange={(event) => updateFilter("toDate", event.target.value || undefined)} />
+            <CalendarDateField label={translateCurrent("To date")} value={filters.toDate ? typeof filters.toDate === "string" ? filters.toDate : calendarInputToGregorian(filters.toDate) : ""} onChange={(value) => updateFilter("toDate", value || undefined)} />
           </label>
           <label>
-            <span><LocalizedText text={"Accounting month"} /></span>
+            <span><LocalizedText text={"Accounting month (Gregorian)"} /></span>
             <input type="month" value={filters.periodMonth ?? ""} onChange={(event) => updateFilter("periodMonth", event.target.value || undefined)} />
+            {filters.periodMonth && <DualCalendarMonthDisplay month={filters.periodMonth} />}
           </label>
           <label className="expense-voided-toggle">
             <input

@@ -1,3 +1,5 @@
+import type { CalendarDateInput } from "../../../app/calendar/calendar-date";
+
 export type InvoiceStatus = "DRAFT" | "ISSUED" | "PARTIALLY_PAID" | "PAID" | "VOID";
 
 export interface InvoiceItem {
@@ -27,7 +29,7 @@ export interface InvoicePaymentSummary {
 export interface CreateInvoicePaymentInput {
   amount: string;
   method: InvoicePayment["method"];
-  paymentDate?: string;
+  paymentDate?: CalendarDateInput;
   reference?: string;
   notes?: string;
   idempotencyKey: string;

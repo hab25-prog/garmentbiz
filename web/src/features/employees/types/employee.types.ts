@@ -1,3 +1,5 @@
+import type { CalendarDateInput } from "../../../app/calendar/calendar-date";
+
 export interface Employee {
   id: string;
   businessId: string;
@@ -20,7 +22,7 @@ export interface CreateEmployeeInput {
   email?: string;
   phone?: string;
   jobTitle?: string;
-  hireDate?: string;
+  hireDate?: CalendarDateInput;
   monthlySalary?: string;
 }
 
@@ -29,6 +31,6 @@ export interface UpdateEmployeeInput {
   email?: string | null;
   phone?: string | null;
   jobTitle?: string | null;
-  hireDate?: string | null;
+  hireDate?: CalendarDateInput | null;
   monthlySalary?: string;
 }

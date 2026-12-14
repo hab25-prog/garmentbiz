@@ -1,8 +1,10 @@
+import { calendarInputToGregorian, type CalendarDateInput } from "../../../app/calendar/calendar-date";
+
 export interface PaymentRequestFingerprintInput {
   invoiceId: string;
   amount: string;
   method: string;
-  paymentDate?: string;
+  paymentDate?: CalendarDateInput;
   reference?: string;
   notes?: string;
 }
@@ -162,7 +164,7 @@ export async function fingerprintPaymentRequest(input: PaymentRequestFingerprint
     invoiceId: input.invoiceId,
     amount: `${whole}.${fraction.padEnd(2, "0")}`,
     method: input.method,
-    paymentDate: input.paymentDate ? `${input.paymentDate}T00:00:00.000Z` : null,
+    paymentDate: input.paymentDate ? `${typeof input.paymentDate === "string" ? input.paymentDate : calendarInputToGregorian(input.paymentDate)}T00:00:00.000Z` : null,
     reference: input.reference?.trim() || null,
     notes: input.notes?.trim() || null,
   });

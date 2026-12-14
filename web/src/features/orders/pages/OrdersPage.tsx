@@ -18,6 +18,8 @@ import OrderInvoiceSection from "../../invoices/components/OrderInvoiceSection";
 import { useToast } from "../../../app/providers/toast-context";
 import { useAccessibleDialog } from "../../../app/hooks/useAccessibleDialog";
 import { useAuth } from "../../auth/context/AuthProvider";
+import { CalendarDateField } from "../../../app/components/CalendarDateField";
+import { calendarInputToGregorian, type CalendarDateInput } from "../../../app/calendar/calendar-date";
 import { applyOrderPriceRole, buildOrderItems, createEmptyOrderLine, getOrderQuantityPreview, ORDER_MEASUREMENT_FIELDS, formatStoredMeasurement, type OrderDraftLine } from "../utils/order-sizing";
 import "./orders.css";
 
@@ -26,6 +28,13 @@ const money = (n: number) => `ETB ${n.toFixed(2)}`;
 const cents = (value: string) => { if (!/^\d+(\.\d{0,2})?$/.test(value)) return 0; const [a,b=""]=value.split("."); return Number(a)*100+Number((b+"00").slice(0,2)); };
 type MeasurementColumn = "chestCm"|"waistCm"|"hipCm"|"shoulderCm"|"sleeveLengthCm"|"garmentLengthCm"|"neckCm"|"inseamCm"|"thighCm"|"wristCm";
 const measurementColumns: Record<OrderMeasurementField, MeasurementColumn> = { chest:"chestCm",waist:"waistCm",hip:"hipCm",shoulder:"shoulderCm",sleeveLength:"sleeveLengthCm",garmentLength:"garmentLengthCm",neck:"neckCm",inseam:"inseamCm",thigh:"thighCm",wrist:"wristCm" };
+
+function addisToday(): string {
+ const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Addis_Ababa", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+ const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+ return `${values.year}-${values.month}-${values.day}`;
+}
+
 
 export interface CreateForCustomerRequest { requestId: number; customerId?: string }
 interface OrdersPageProps {
@@ -47,6 +56,8 @@ export default function OrdersPage({ createForCustomerRequest = null, onCreateFo
  const ordersQ=useOrders(), customersQ=useCustomers(), productsQ=useProducts(), create=useCreateOrder(), createCustomer=useCreateCustomer(), update=useUpdateOrderStatus();
  const [search,setSearch]=useState(""), [status,setStatus]=useState(""), [selected,setSelected]=useState<string|null>(null), [creating,setCreating]=useState(false);
  const [selectedCustomerId,setSelectedCustomerId]=useState(""), [createdCustomer,setCreatedCustomer]=useState<Customer|null>(null), [showCustomerForm,setShowCustomerForm]=useState(false);
+ const [orderDate,setOrderDate]=useState<CalendarDateInput>(()=>({calendar:"GREGORIAN",...(()=>{const [year,month,day]=addisToday().split("-").map(Number);return {year:year!,month:month!,day:day!};})()}));
+ const [dueDate,setDueDate]=useState<CalendarDateInput>("");
  const [orderLines,setOrderLines]=useState<OrderDraftLine[]>([createEmptyOrderLine()]), [orderValidationError,setOrderValidationError]=useState("");
  const [preparingOrder,setPreparingOrder]=useState(false), submissionGuard=useRef(false);
  const orderDialogRef=useRef<HTMLElement|null>(null);
@@ -81,10 +92,8 @@ export default function OrdersPage({ createForCustomerRequest = null, onCreateFo
    const linesForSubmission=applyOrderPriceRole(orderLines,productsQ.data??[],membership?.role);
    const built=buildOrderItems(linesForSubmission,activeSizeIds);
    if(!built.ok){setOrderValidationError(built.error);return;}
-   const orderDate=String(formData.get("orderDate")??"");
-   const dueDate=String(formData.get("dueDate")??"");
    const notes=String(formData.get("notes")??"").trim();
-   const input:CreateOrderInput={customerId:selectedCustomerId,orderDate:new Date(`${orderDate}T00:00:00`).toISOString(),...(dueDate?{dueDate:new Date(`${dueDate}T00:00:00`).toISOString()}:{}),...(notes?{notes}:{}),items:built.items};
+   const input:CreateOrderInput={customerId:selectedCustomerId,orderDate,...(dueDate?{dueDate}:{}),...(notes?{notes}:{}),items:built.items};
    setOrderValidationError("");
    await create.mutateAsync(input);
    setCreating(false);setSelectedCustomerId("");setOrderLines([createEmptyOrderLine()]);toast.success("Order created successfully.");
@@ -112,8 +121,8 @@ export default function OrdersPage({ createForCustomerRequest = null, onCreateFo
      <span aria-hidden="true">+</span> <LocalizedText text={"Add customer"} />
     </button>
    </div>
-   <label><LocalizedText text={"Order date"} /><input name="orderDate" type="date" required defaultValue={new Date().toISOString().slice(0,10)} disabled={create.isPending||preparingOrder}/></label>
-   <label><LocalizedText text={"Due date"} /><input name="dueDate" type="date" disabled={create.isPending||preparingOrder}/></label>
+   <CalendarDateField label={translateCurrent("Order date")} value={calendarInputToGregorian(orderDate) || addisToday()} onChange={setOrderDate} required disabled={create.isPending||preparingOrder}/>
+   <CalendarDateField label={translateCurrent("Due date")} value={calendarInputToGregorian(dueDate)} onChange={setDueDate} disabled={create.isPending||preparingOrder}/>
   </div>
   {customersQ.isLoading?<p role="status"><LocalizedText text={"Loading customers…"} /></p>:null}
   {customersQ.isError?<div role="alert" className="order-sizing-error"><p><LocalizedText text={"Unable to load customers."} /></p><button type="button" onClick={()=>void customersQ.refetch()} disabled={customersQ.isFetching}><LocalizedText text={"Retry"} /></button></div>:null}

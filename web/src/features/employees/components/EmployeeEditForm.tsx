@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { LocalizedText, translateCurrent } from "../../../app/providers/LanguageProvider";
 import type { Employee, UpdateEmployeeInput } from "../types/employee.types";
+import { CalendarDateField } from "../../../app/components/CalendarDateField";
+import { calendarInputToGregorian, type CalendarDateInput } from "../../../app/calendar/calendar-date";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SALARY_PATTERN = /^\d{1,10}(?:\.\d{1,2})?$/;
@@ -18,7 +20,7 @@ export default function EmployeeEditForm({ employee, isSubmitting, errorMessage,
   const [email, setEmail] = useState(employee.email ?? "");
   const [phone, setPhone] = useState(employee.phone ?? "");
   const [jobTitle, setJobTitle] = useState(employee.jobTitle ?? "");
-  const [hireDate, setHireDate] = useState(employee.hireDate?.slice(0, 10) ?? "");
+  const [hireDate, setHireDate] = useState<CalendarDateInput>(employee.hireDate?.slice(0, 10) ?? "");
   const [monthlySalary, setMonthlySalary] = useState(employee.monthlySalary ?? "0.00");
   const [validationError, setValidationError] = useState("");
   const emailLocked = Boolean(employee.userId);
@@ -52,7 +54,8 @@ export default function EmployeeEditForm({ employee, isSubmitting, errorMessage,
     if (normalizedPhone !== (employee.phone ?? "")) update.phone = normalizedPhone || null;
     const normalizedJobTitle = jobTitle.trim();
     if (normalizedJobTitle !== (employee.jobTitle ?? "")) update.jobTitle = normalizedJobTitle || null;
-    if (hireDate !== (employee.hireDate?.slice(0, 10) ?? "")) update.hireDate = hireDate || null;
+    const hireDateGregorian = typeof hireDate === "string" ? hireDate : calendarInputToGregorian(hireDate);
+    if (hireDateGregorian !== (employee.hireDate?.slice(0, 10) ?? "")) update.hireDate = hireDate || null;
     if (trimmedSalary && trimmedSalary !== (employee.monthlySalary ?? "0.00")) update.monthlySalary = trimmedSalary;
 
     if (Object.keys(update).length === 0) {
@@ -92,10 +95,7 @@ export default function EmployeeEditForm({ employee, isSubmitting, errorMessage,
           <LocalizedText text={"Job title / position"} />
           <input value={jobTitle} onChange={(event) => setJobTitle(event.target.value)} />
         </label>
-        <label>
-          <LocalizedText text={"Hire date"} />
-          <input type="date" value={hireDate} onChange={(event) => setHireDate(event.target.value)} />
-        </label>
+        <CalendarDateField label={translateCurrent("Hire date")} value={hireDate ? typeof hireDate === "string" ? hireDate : calendarInputToGregorian(hireDate) : ""} onChange={setHireDate} />
         <label>
           <LocalizedText text={"Monthly salary (ETB, optional)"} />
           <input type="text" inputMode="decimal" value={monthlySalary} onChange={(event) => setMonthlySalary(event.target.value)} />

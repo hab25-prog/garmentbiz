@@ -1,0 +1,6 @@
+.dual-calendar-month { display:inline-grid; gap:2px; min-width:0; line-height:1.35; }
+.dual-calendar-month strong { color:var(--text, #192235); font-size:inherit; font-weight:600; white-space:normal; }
+.dual-calendar-month small { color:var(--muted, #718096); font-size:.88em; white-space:normal; }
+.dual-calendar-month-calendar { font-weight:500; }
+.dual-calendar-month-compact { max-width:120px; font-size:9px; overflow-wrap:anywhere; }
+.dual-calendar-month-compact strong,.dual-calendar-month-compact small { line-height:1.2; }

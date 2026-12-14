@@ -1,5 +1,7 @@
 import { LocalizedText, translateCurrent } from "../../../app/providers/LanguageProvider";
 import { formatAppDate } from "../../../app/utils/format-app-date";
+import { getDualCalendarMonth } from "../../../app/calendar/calendar-date";
+import { DualCalendarMonthDisplay } from "../../../app/components/DualCalendarMonthDisplay";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Pencil, RefreshCw, X } from "lucide-react";
 import { useExpense, useUpdateExpense, useVoidExpense } from "../hooks/useExpenses";
@@ -64,9 +66,12 @@ function formatDate(value: string | null, includeTime = false): string {
 
 function formatAccountingMonth(value: string | null): string {
   if (!value) return "—";
-  const date = /^\d{4}-\d{2}$/.test(value) ? new Date(`${value}-01T12:00:00Z`) : new Date(value);
-  if (!Number.isFinite(date.getTime())) return value;
-  return formatAppDate(date, { month: "long", year: "numeric", timeZone: "Africa/Addis_Ababa" });
+  try {
+    const month = getDualCalendarMonth(value);
+    return `${month.ethiopian} · ${month.gregorian}`;
+  } catch {
+    return value;
+  }
 }
 
 function formatValue(field: keyof ExpenseAuditSnapshot, value: unknown): string {
@@ -259,7 +264,7 @@ export default function ExpenseDetailDialog({ expenseId, returnFocusRef, canMana
                 <div><dt><LocalizedText text={"Category"} /></dt><dd>{translateCurrent(humanize(data.category))}</dd></div>
                 <div><dt><LocalizedText text={"Payment method"} /></dt><dd>{translateCurrent(data.paymentMethod ? humanize(data.paymentMethod) : "Not recorded")}</dd></div>
                 <div><dt><LocalizedText text={"Expense date"} /></dt><dd>{formatDate(data.expenseDate)}</dd></div>
-                <div><dt><LocalizedText text={"Accounting month"} /></dt><dd>{formatAccountingMonth(data.periodMonth)}</dd></div>
+                <div><dt><LocalizedText text={"Accounting month"} /></dt><dd>{data.periodMonth ? <DualCalendarMonthDisplay month={data.periodMonth} /> : "—"}</dd></div>
                 <div><dt><LocalizedText text={"Employee"} /></dt><dd>{data.employee?.fullName ?? "—"}</dd></div>
                 <div><dt><LocalizedText text={"Reference"} /></dt><dd>{data.reference ?? "—"}</dd></div>
                 <div className="expense-detail-wide"><dt><LocalizedText text={"Notes"} /></dt><dd>{data.notes ?? "—"}</dd></div>

@@ -62,7 +62,12 @@ export function CalendarDateField({ label, value = "", onChange, required = fals
         required={required}
         value={value}
         onChange={(event) => {
-          if (!event.target.value) return;
+          if (!event.target.value) {
+            setEthiopianDraft(null);
+            setInvalid(false);
+            onChange("");
+            return;
+          }
           const date = parseGregorianDateOnly(event.target.value);
           onChange(getCalendarDateInput("GREGORIAN", date));
         }}

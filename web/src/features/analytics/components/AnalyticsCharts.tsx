@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { useLanguage } from "../../../app/providers/LanguageProvider";
-import { exactRatioPercent, formatETB, formatMonth, formatQuantity } from "../utils/analytics-format";
+import { DualCalendarMonthDisplay } from "../../../app/components/DualCalendarMonthDisplay";
+import { exactRatioPercent, formatETB, formatQuantity } from "../utils/analytics-format";
 
 const chartColors = ["#3157d5", "#18a87a", "#f2a93b", "#dc5f68", "#8959c8", "#168fa8", "#77849b"];
 
@@ -48,7 +49,7 @@ export function MoneyBarChart({ title, data, emptyLabel }: { title: string; data
       {data.map((row) => <div className="analytics-bar-column" key={row.label} role="listitem" title={`${t(row.label)}: ${formatETB(row.amount, language)}`}>
         <strong>{formatETB(row.amount, language)}</strong>
         <div className="analytics-bar-track"><span style={{ height: exactRatioPercent(row.amount, centsString(max)) }} /></div>
-        <small>{formatMonth(row.label, language)}</small>
+        <DualCalendarMonthDisplay month={row.label} compact />
       </div>)}
     </div>}
   </section>;
@@ -82,7 +83,7 @@ export function MoneyComparisonChart({ title, data, emptyLabel, firstLabel, seco
       <div className="analytics-bars analytics-bars-pair" role="list" aria-label={t(title)}>
         {data.map((row) => <div className="analytics-bar-column" key={row.label} role="listitem" title={`${t(row.label)}. ${t(firstLabel)}: ${formatETB(row.first, language)}. ${t(secondLabel)}: ${formatETB(row.second, language)}`}>
           <div className="analytics-paired-tracks"><span className="analytics-bar-reconciled" style={{ height: exactRatioPercent(row.first, centsString(max)) }} /><span className="analytics-bar-provisional" style={{ height: exactRatioPercent(row.second, centsString(max)) }} /></div>
-          <small>{formatMonth(row.label, language)}</small>
+          <DualCalendarMonthDisplay month={row.label} compact />
         </div>)}
       </div>
     </>}

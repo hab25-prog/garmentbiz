@@ -21,13 +21,13 @@ export function formatAppDate(
   if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
     try {
       const dual = getDualCalendarDate(value, language);
-      return `${dual.gregorian} · ${dual.ethiopian}`;
+      return `${dual.ethiopian} · ${dual.gregorian}`;
     } catch { return "—"; }
   }
   try {
     const dual = formatDualCalendarTimestamp(value, language);
     return options.timeStyle || options.hour || options.minute
-      ? `${dual.gregorian} · ${dual.ethiopian} · ${dual.localTime}`
-      : `${dual.gregorian} · ${dual.ethiopian}`;
+      ? `${dual.ethiopian} · ${dual.gregorian} · ${dual.localTime}`
+      : `${dual.ethiopian} · ${dual.gregorian}`;
   } catch { return "—"; }
 }

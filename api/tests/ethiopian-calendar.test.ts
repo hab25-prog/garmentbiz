@@ -7,7 +7,7 @@ import {
   isValidEthiopianDate,
   normalizeCalendarDateInput,
 } from "../src/shared/ethiopian-calendar.ts";
-import { calendarInputToGregorian, formatDualCalendarTimestamp, getDualCalendarDate } from "../../web/src/app/calendar/calendar-date.ts";
+import { calendarInputToGregorian, formatDualCalendarTimestamp, getDualCalendarDate, getDualCalendarMonth } from "../../web/src/app/calendar/calendar-date.ts";
 
 const vectors = [
   { ethiopian: { year: 2016, month: 1, day: 1 }, gregorian: "2023-09-12" },
@@ -69,4 +69,32 @@ test("date-only dual display is calendar-based and supports Amharic", () => {
   assert.deepEqual(getDualCalendarDate("2023-09-12", "en"), { gregorian: "September 12, 2023", ethiopian: "Meskerem 1, 2016" });
   const amharic = getDualCalendarDate("2023-09-12", "am");
   assert.match(amharic.ethiopian, /መስከረም/);
+});
+
+test("dual month formatting reports full Ethiopian span across month and Ethiopian year boundaries", () => {
+  assert.deepEqual(getDualCalendarMonth("2023-09", "en"), {
+    ethiopian: "Nehase 26, 2015 – Meskerem 19, 2016",
+    gregorian: "September 2023",
+  });
+  assert.deepEqual(getDualCalendarMonth("2024-09", "en"), {
+    ethiopian: "Nehase 26, 2016 – Meskerem 20, 2017",
+    gregorian: "September 2024",
+  });
+  const amharic = getDualCalendarMonth("2023-09", "am");
+  assert.match(amharic.ethiopian, /ነሐሴ/);
+  assert.match(amharic.ethiopian, /መስከረም/);
+  assert.match(amharic.gregorian, /2023/);
+});
+
+test("dual month formatting handles periods spanning Ethiopian months and rejects invalid input", () => {
+  assert.deepEqual(getDualCalendarMonth("2026-12", "en"), {
+    ethiopian: "Hidar 22, 2019 – Tahsas 22, 2019",
+    gregorian: "December 2026",
+  });
+  assert.deepEqual(getDualCalendarMonth("2024-02", "en"), {
+    ethiopian: "Tir 23, 2016 – Yekatit 21, 2016",
+    gregorian: "February 2024",
+  });
+  assert.throws(() => getDualCalendarMonth("2026-13"), /Invalid Gregorian month/);
+  assert.throws(() => getDualCalendarMonth("2026-1"), /YYYY-MM/);
 });

@@ -45,6 +45,17 @@ function request(role: string, query: Request["query"] = {}) {
 
 function range() { return parseReportDateRange("2026-11-01", "2026-11-30"); }
 
+test("report date range accepts tagged Ethiopian query values and preserves Addis inclusive/exclusive bounds", () => {
+  const from = JSON.stringify({ calendar: "ETHIOPIAN", year: 2017, month: 1, day: 1 });
+  const to = JSON.stringify({ calendar: "ETHIOPIAN", year: 2017, month: 1, day: 2 });
+  const tagged = parseReportDateRange(from, to);
+  const gregorian = parseReportDateRange("2024-09-11", "2024-09-12");
+  assert.equal(tagged.from, gregorian.from);
+  assert.equal(tagged.to, gregorian.to);
+  assert.equal(tagged.start.toISOString(), "2024-09-10T21:00:00.000Z");
+  assert.equal(tagged.endExclusive.toISOString(), "2024-09-12T21:00:00.000Z");
+});
+
 test("financial summary separates period totals from current balance snapshots and ignores requested business IDs", async (t) => {
   const businessId = "business-a";
   const checked = (args: unknown) => {

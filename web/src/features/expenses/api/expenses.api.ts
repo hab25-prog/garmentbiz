@@ -13,7 +13,7 @@ import type {
 function listQuery(filters: ExpenseListFilters): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
-    if (value !== undefined && value !== "") params.set(key, String(value));
+    if (value !== undefined && value !== "") params.set(key, typeof value === "object" ? JSON.stringify(value) : String(value));
   }
   const serialized = params.toString();
   return serialized ? `?${serialized}` : "";

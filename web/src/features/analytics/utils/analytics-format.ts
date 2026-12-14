@@ -1,4 +1,5 @@
 import type { DashboardPeriod } from "../types/analytics.types";
+import { getDualCalendarDate, getDualCalendarMonth } from "../../../app/calendar/calendar-date";
 
 const timeZone = "Africa/Addis_Ababa";
 const periodLabels: Record<DashboardPeriod, string> = { today: "Today", week: "This week", month: "This month", year: "This year" };
@@ -60,15 +61,18 @@ export function formatQuantity(value: number, locale: string) {
 }
 
 export function formatMonth(month: string, locale: string) {
-  const [year, monthNumber] = month.split("-").map(Number);
-  if (!year || !monthNumber) return month;
-  return new Intl.DateTimeFormat(locale === "am" ? "am-ET" : "en-ET", { month: "short", year: "numeric", timeZone }).format(new Date(Date.UTC(year, monthNumber - 1, 15)));
+  try {
+    const dual = getDualCalendarMonth(month, locale === "am" ? "am" : "en");
+    return `${dual.ethiopian} · ${dual.gregorian}`;
+  } catch {
+    return month;
+  }
 }
 
 export function formatCalendarDate(date: string, locale: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
-  return new Intl.DateTimeFormat(locale === "am" ? "am-ET" : "en-ET", { dateStyle: "medium", timeZone: "UTC" })
-    .format(new Date(`${date}T12:00:00.000Z`));
+  const dual = getDualCalendarDate(date, locale === "am" ? "am" : "en");
+  return `${dual.ethiopian} · ${dual.gregorian}`;
 }
 
 export function dashboardPeriodLabel(period: DashboardPeriod) {

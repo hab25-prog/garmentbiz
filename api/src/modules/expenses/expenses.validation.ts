@@ -262,18 +262,24 @@ export function parseExpenseListQuery(value: unknown): ExpenseListInput {
     throw new ExpenseRequestError("Invalid expense filters");
   }
   const query = value as Record<string, unknown>;
-  const expenseDateFrom = query.fromDate === undefined || query.fromDate === "" ? undefined : parseLocalDate(query.fromDate, "fromDate");
-  const expenseDateTo = query.toDate === undefined || query.toDate === "" ? undefined : parseLocalDate(query.toDate, "toDate");
+  const readDateFilter = (input: unknown, name: string) => {
+    if (typeof input !== "string" || !input.trim().startsWith("{")) return input;
+    try { return JSON.parse(input) as unknown; }
+    catch { throw new ExpenseRequestError(`${name} must be a valid tagged calendar date`); }
+  };
+  const fromDateValue = readDateFilter(query.fromDate, "fromDate");
+  const toDateValue = readDateFilter(query.toDate, "toDate");
+  const expenseDateFrom = fromDateValue === undefined || fromDateValue === "" ? undefined : parseLocalDate(fromDateValue, "fromDate");
+  const expenseDateTo = toDateValue === undefined || toDateValue === "" ? undefined : parseLocalDate(toDateValue, "toDate");
   if (expenseDateFrom && expenseDateTo && expenseDateFrom > expenseDateTo) {
     throw new ExpenseRequestError("fromDate must not be later than toDate");
   }
   let expenseDateToExclusive: Date | undefined;
-  if (query.toDate !== undefined && query.toDate !== "") {
-    const match = typeof query.toDate === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(query.toDate) : null;
-    if (!match) throw new ExpenseRequestError("toDate must use YYYY-MM-DD format");
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    const day = Number(match[3]);
+  if (toDateValue !== undefined && toDateValue !== "") {
+    const normalizedToDate = (() => { try { return normalizeCalendarDateInput(toDateValue); } catch { throw new ExpenseRequestError("toDate must be a valid Gregorian YYYY-MM-DD string or tagged calendar date"); } })();
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalizedToDate)!;
+    const year = Number(match[1]); const month = Number(match[2]); const day = Number(match[3]);
+    if (!validCalendarDate(year, month, day)) throw new ExpenseRequestError("toDate is not a valid calendar date");
     const nextDay = new Date(0);
     nextDay.setUTCFullYear(year, month - 1, day + 1);
     nextDay.setUTCHours(0, 0, 0, 0);

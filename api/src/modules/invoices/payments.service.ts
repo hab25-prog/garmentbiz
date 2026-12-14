@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { Prisma, PaymentMethod } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import { InvoiceServiceError } from "./invoices.service.js";
+import { normalizeCalendarDateInput, parseGregorianDateOnly } from "../../shared/ethiopian-calendar.js";
+import { addisLocalMidnightAsUtc } from "../dashboard/dashboard.service.js";
 
 const D = Prisma.Decimal;
 const MAX_AMOUNT = new D("999999999999.99");
@@ -43,11 +45,12 @@ function normalizePayment(invoiceId: string, input: RecordPaymentInput): Normali
   let paymentDate = new Date();
   let normalizedDate: string | null = null;
   if (dateWasProvided) {
-    if (typeof input.paymentDate !== "string" || !input.paymentDate.trim()) {
-      throw new InvoiceServiceError("Payment date must be a valid date string", 400);
+    if (input.paymentDate === null || input.paymentDate === "") {
+      paymentDate = new Date();
+    } else {
+      paymentDate = parsePaymentDate(input.paymentDate);
+      normalizedDate = paymentDate.toISOString();
     }
-    paymentDate = parsePaymentDate(input.paymentDate.trim());
-    normalizedDate = paymentDate.toISOString();
   }
 
   if (typeof input.idempotencyKey !== "string") {
@@ -92,21 +95,33 @@ function normalizePayment(invoiceId: string, input: RecordPaymentInput): Normali
   };
 }
 
-/** Accepts YYYY-MM-DD or RFC3339 timestamps with seconds, optional millisecond precision,
- * and an explicit Z or ±HH:MM offset. Date-only values are interpreted as UTC midnight. */
-function parsePaymentDate(value: string): Date {
+/** Date-only values are Addis Ababa calendar dates; timestamps remain actual instants. */
+function parsePaymentDate(raw: unknown): Date {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    try {
+      const normalized = normalizeCalendarDateInput(raw);
+      const parts = parseGregorianDateOnly(normalized);
+      return addisLocalMidnightAsUtc(parts);
+    } catch { throw new InvoiceServiceError("Payment date contains an invalid calendar date", 400); }
+  }
+  if (typeof raw !== "string") throw new InvoiceServiceError("Payment date must be a valid date string", 400);
+  const value = raw.trim();
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (dateOnly) {
+    try { return addisLocalMidnightAsUtc(parseGregorianDateOnly(value)); }
+    catch { throw new InvoiceServiceError("Payment date contains an invalid calendar date", 400); }
+  }
   const dateTime = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?(Z|[+-]\d{2}:\d{2})$/i.exec(value);
-  const match = dateOnly ?? dateTime;
+  const match = dateTime;
   if (!match) throw new InvoiceServiceError("Payment date must use YYYY-MM-DD or RFC3339 date-time with a timezone", 400);
 
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const hour = dateOnly ? 0 : Number(match[4]);
-  const minute = dateOnly ? 0 : Number(match[5]);
-  const second = dateOnly ? 0 : Number(match[6]);
-  const milliseconds = dateOnly || !match[7] ? 0 : Number(match[7].padEnd(3, "0"));
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const milliseconds = !match[7] ? 0 : Number(match[7].padEnd(3, "0"));
   if (year < 1 || month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
     throw new InvoiceServiceError("Payment date contains an invalid calendar or time value", 400);
   }
@@ -116,7 +131,7 @@ function parsePaymentDate(value: string): Date {
   }
 
   let offsetMinutes = 0;
-  const zone = dateOnly ? "Z" : match[8];
+  const zone = match[8];
   if (zone && zone.toUpperCase() !== "Z") {
     const offsetHours = Number(zone.slice(1, 3));
     const offsetMinutePart = Number(zone.slice(4, 6));

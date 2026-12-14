@@ -1,5 +1,7 @@
 import { LocalizedText, translateCurrent } from "../../../app/providers/LanguageProvider";
 import { formatAppDate } from "../../../app/utils/format-app-date";
+import { CalendarDateField } from "../../../app/components/CalendarDateField";
+import { calendarInputToGregorian, type CalendarDateInput } from "../../../app/calendar/calendar-date";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useCreateOrderInvoice, useIssueInvoice, useOrderInvoice, useRecordInvoicePayment } from "../hooks/useOrderInvoice";
@@ -92,6 +94,7 @@ export default function OrderInvoiceSection({ orderId }: { orderId: string }) {
   const issueInvoice = useIssueInvoice(orderId);
   const recordPayment = useRecordInvoicePayment(orderId);
   const [confirmIssue, setConfirmIssue] = useState(false);
+  const [paymentDate, setPaymentDate] = useState<CalendarDateInput>("");
   const [successMessage, setSuccessMessage] = useState("");
   const [paymentValidationError, setPaymentValidationError] = useState("");
   const [storageFailure, setStorageFailure] = useState<{ invoiceId: string; failed: boolean } | null>(null);
@@ -144,7 +147,7 @@ export default function OrderInvoiceSection({ orderId }: { orderId: string }) {
     const payment: Omit<CreateInvoicePaymentInput, "idempotencyKey"> = {
       amount,
       method: method as CreateInvoicePaymentInput["method"],
-      ...(String(values.get("paymentDate") ?? "") ? { paymentDate: String(values.get("paymentDate")) } : {}),
+      ...(paymentDate ? { paymentDate } : {}),
       ...(String(values.get("reference") ?? "").trim() ? { reference: String(values.get("reference")).trim() } : {}),
       ...(String(values.get("notes") ?? "").trim() ? { notes: String(values.get("notes")).trim() } : {}),
     };
@@ -172,6 +175,7 @@ export default function OrderInvoiceSection({ orderId }: { orderId: string }) {
       setMemoryPending((records) => records.filter((entry) => !(entry.invoiceId === invoice.id && entry.submission.fingerprint === submission.fingerprint && entry.submission.key === submission.key)));
       setSuccessMessage(result.replayed ? "This payment was already recorded. Invoice balances are up to date." : "Payment recorded successfully.");
       form.reset();
+      setPaymentDate("");
     } catch (error) {
       if (!requestStarted && error instanceof Error) {
         setPaymentValidationError(error.message);
@@ -215,12 +219,12 @@ export default function OrderInvoiceSection({ orderId }: { orderId: string }) {
               <LocalizedText text={"\n              This browser could not save payment retry protection for this tab. Keep this invoice open while retrying; closing or reloading may lose the retry key.\n            "} /></p>
           )}
           {(invoice.status === "ISSUED" || invoice.status === "PARTIALLY_PAID") ? (
-            <form className="invoice-payment-form" onSubmit={(event) => void submitPayment(event)} onChange={paymentDetailsChanged}>
+              <form className="invoice-payment-form" onSubmit={(event) => void submitPayment(event)} onChange={paymentDetailsChanged}>
               <h4><LocalizedText text={"Record a payment"} /></h4>
               <fieldset className="invoice-payment-fields" disabled={recordPayment.isPending}>
                 <label><LocalizedText text={"Amount (ETB)"} /><input name="paymentAmount" type="text" inputMode="decimal" autoComplete="off" required placeholder="0.00" aria-describedby="payment-amount-help" /></label>
                 <label><LocalizedText text={"Payment method"} /><select name="paymentMethod" required defaultValue=""><option value="" disabled><LocalizedText text={"Select method"} /></option><option value="CASH"><LocalizedText text={"Cash"} /></option><option value="BANK_TRANSFER"><LocalizedText text={"Bank transfer"} /></option><option value="MOBILE_MONEY"><LocalizedText text={"Mobile money"} /></option><option value="CARD"><LocalizedText text={"Card"} /></option><option value="OTHER"><LocalizedText text={"Other"} /></option></select></label>
-                <label><LocalizedText text={"Payment date (optional)"} /><input name="paymentDate" type="date" /></label>
+                <CalendarDateField label={translateCurrent("Payment date (optional)")} value={calendarInputToGregorian(paymentDate)} onChange={setPaymentDate} />
                 <label><LocalizedText text={"Reference (optional)"} /><input name="reference" type="text" maxLength={128} /></label>
                 <label className="invoice-payment-notes"><LocalizedText text={"Notes (optional)"} /><textarea name="notes" maxLength={2000} rows={2} /></label>
               </fieldset>

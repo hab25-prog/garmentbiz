@@ -1,3 +1,5 @@
+import type { CalendarDateInput } from "../../../app/calendar/calendar-date";
+
 export type ExpenseCategory =
   | "SALARY"
   | "RENT"
@@ -95,7 +97,7 @@ export interface CreateExpenseFields {
   /** Exact positive decimal string, up to two fractional digits. */
   amount: string;
   /** Required Addis Ababa calendar date in YYYY-MM-DD format. */
-  expenseDate: string;
+  expenseDate: CalendarDateInput;
   /** Optional accounting month in YYYY-MM format; null or omission derives it from expenseDate. */
   periodMonth?: string | null;
   employeeId?: string | null;
@@ -116,7 +118,7 @@ export interface UpdateExpenseRequest {
   paymentMethod?: ExpensePaymentMethod;
   description?: string;
   amount?: string;
-  expenseDate?: string;
+  expenseDate?: CalendarDateInput;
   /** On update, null derives from expenseDate; omission preserves the month unless expenseDate changes. */
   periodMonth?: string | null;
   employeeId?: string | null;
@@ -134,8 +136,8 @@ export interface ExpenseListFilters {
   paymentMethod?: ExpensePaymentMethod;
   employeeId?: string;
   search?: string;
-  fromDate?: string;
-  toDate?: string;
+  fromDate?: CalendarDateInput;
+  toDate?: CalendarDateInput;
   periodMonth?: string;
   includeVoided?: boolean;
   page?: number;

@@ -241,7 +241,7 @@ test("accepts leap-year dates and normalizes equivalent timezone timestamps iden
   const dateDb = paymentDb();
   try {
     const result = await recordInvoicePayment("business-a", "invoice-a", baseInput({ paymentDate: "2024-02-29" }));
-    assert.equal(result?.payment.paymentDate.toISOString(), "2024-02-29T00:00:00.000Z");
+    assert.equal(result?.payment.paymentDate.toISOString(), "2024-02-28T21:00:00.000Z");
   } finally { dateDb.restore(); }
 
   const equivalentDb = paymentDb(); t.after(equivalentDb.restore);
@@ -254,6 +254,39 @@ test("accepts leap-year dates and normalizes equivalent timezone timestamps iden
   assert.equal(retry?.replayed, true);
   assert.equal(retry?.payment.id, first?.payment.id);
   assert.equal(first?.payment.paymentDate.toISOString(), "2026-11-24T10:00:00.000Z");
+});
+
+test("accepts Ethiopian-tagged payment dates and canonicalizes retry fingerprints", async (t) => {
+  const db = paymentDb(); t.after(db.restore);
+  const first = await recordInvoicePayment("business-a", "invoice-a", baseInput({
+    paymentDate: { calendar: "ETHIOPIAN", year: 2017, month: 1, day: 1 }, idempotencyKey: "ethiopian-date",
+  }));
+  assert.equal(first?.payment.paymentDate.toISOString(), "2024-09-10T21:00:00.000Z");
+  const retry = await recordInvoicePayment("business-a", "invoice-a", baseInput({
+    paymentDate: "2024-09-11", idempotencyKey: "ethiopian-date",
+  }));
+  assert.equal(retry?.replayed, true);
+  assert.equal(db.state.creates, 1);
+});
+
+test("Gregorian date-only values use Addis midnight while explicit timestamps preserve their instant", async (t) => {
+  const db = paymentDb({ total: "200" }); t.after(db.restore);
+  const dateOnly = await recordInvoicePayment("business-a", "invoice-a", baseInput({ paymentDate: "2026-11-24", idempotencyKey: "gregorian-date" }));
+  const timestamp = await recordInvoicePayment("business-a", "invoice-a", baseInput({ paymentDate: "2026-11-24T10:00:00Z", idempotencyKey: "timestamp" }));
+  assert.equal(dateOnly?.payment.paymentDate.toISOString(), "2026-11-23T21:00:00.000Z");
+  assert.equal(timestamp?.payment.paymentDate.toISOString(), "2026-11-24T10:00:00.000Z");
+});
+
+test("rejects invalid Ethiopian-tagged payment dates", async (t) => {
+  const db = paymentDb(); t.after(db.restore);
+  for (const paymentDate of [
+    { calendar: "ETHIOPIAN", year: 2017, month: 13, day: 6 },
+    { calendar: "ETHIOPIAN", year: 2017, month: 0, day: 1 },
+    { calendar: "OTHER", year: 2017, month: 1, day: 1 },
+  ]) {
+    await assert.rejects(recordInvoicePayment("business-a", "invoice-a", baseInput({ paymentDate })));
+  }
+  assert.equal(db.state.creates, 0);
 });
 
 test("counts Unicode code points for idempotency and bounded text", async (t) => {

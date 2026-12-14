@@ -1,4 +1,5 @@
 import { addisLocalMidnightAsUtc, type CalendarDate, REPORTING_TIME_ZONE } from "../dashboard/dashboard.service.js";
+import { normalizeCalendarDateInput } from "../../shared/ethiopian-calendar.js";
 
 export const MAX_REPORT_MONTHS = 24;
 
@@ -21,8 +22,14 @@ function daysInMonth(year: number, month: number) {
 }
 
 function parseCalendarDate(value: unknown, name: "from" | "to"): CalendarDate {
-  if (typeof value !== "string") throw new ReportRequestError(`${name} is required as YYYY-MM-DD`);
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (typeof value === "string" && value.trim().startsWith("{")) {
+    try { value = JSON.parse(value) as unknown; }
+    catch { throw new ReportRequestError(`${name} must be a valid tagged calendar date`); }
+  }
+  let normalized: string;
+  try { normalized = normalizeCalendarDateInput(value); }
+  catch { throw new ReportRequestError(`${name} must be a valid Gregorian YYYY-MM-DD string or tagged calendar date`); }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
   if (!match) throw new ReportRequestError(`${name} must use YYYY-MM-DD format`);
   const year = Number(match[1]);
   const month = Number(match[2]);

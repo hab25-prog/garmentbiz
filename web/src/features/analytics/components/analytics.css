@@ -38,6 +38,8 @@
 .analytics-bar-track { width:min(24px,60%); height:145px; display:flex; align-items:flex-end; border-radius:5px 5px 0 0; background:color-mix(in srgb,#3157d5 8%,transparent); overflow:hidden; }
 .analytics-bar-track span { display:block; width:100%; min-height:2px; background:#3157d5; border-radius:5px 5px 0 0; }
 .analytics-bar-column small { min-height:25px; color:var(--analytics-muted); font-size:9px; text-align:center; }
+.analytics-bar-column .dual-calendar-month { max-width:112px; color:var(--analytics-muted); text-align:center; }
+.analytics-bar-column .dual-calendar-month strong { color:var(--analytics-text); }
 .analytics-chart-legend { display:flex; gap:18px; margin:-3px 0 6px; color:var(--analytics-muted); font-size:11px; }
 .analytics-chart-legend span { display:flex; align-items:center; gap:6px; }
 .legend-reconciled { background:#18a87a; }.legend-provisional { background:#f2a93b; }

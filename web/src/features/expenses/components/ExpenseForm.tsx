@@ -4,6 +4,9 @@ import { X } from "lucide-react";
 import { normalizeExpenseCreateRequest, readPendingExpenseCreates } from "../utils/expense-retry-storage";
 import type { CreateExpenseFields, ExpenseCategory, ExpenseDetail, ExpensePaymentMethod, UpdateExpenseRequest } from "../types/expense.types";
 import type { Employee } from "../../employees/types/employee.types";
+import { CalendarDateField } from "../../../app/components/CalendarDateField";
+import { DualCalendarMonthDisplay } from "../../../app/components/DualCalendarMonthDisplay";
+import { calendarInputToGregorian, type CalendarDateInput } from "../../../app/calendar/calendar-date";
 
 interface ExpenseFormProps {
   mode?: "create" | "edit";
@@ -27,7 +30,7 @@ interface ExpenseFormValues {
   paymentMethod: ExpensePaymentMethod | "";
   description: string;
   amount: string;
-  expenseDate: string;
+  expenseDate: CalendarDateInput;
   periodMonth: string;
   employeeId: string;
   reference: string;
@@ -332,10 +335,11 @@ export default function ExpenseForm({
           </label>
           <label>
             <LocalizedText text={"\n            Expense date "} /><span aria-hidden="true">*</span>
-            <input type="date" value={values.expenseDate} onChange={(event) => update("expenseDate", event.target.value)} required />
+            <CalendarDateField label={translateCurrent("Expense date")} value={calendarInputToGregorian(values.expenseDate)} onChange={(value) => update("expenseDate", value)} required />
           </label>
           <label>
-            <LocalizedText text={"\n            Accounting month\n            "} /><input type="month" value={values.periodMonth} onChange={(event) => update("periodMonth", event.target.value)} />
+            <LocalizedText text={"\n            Accounting month (Gregorian)\n            "} /><input type="month" value={values.periodMonth} onChange={(event) => update("periodMonth", event.target.value)} />
+            {values.periodMonth && <DualCalendarMonthDisplay month={values.periodMonth} />}
             <small>{translateCurrent(editing ? "If both the expense date and month stay unchanged, the existing month is preserved. If the date changes and the month stays unchanged, the backend derives the month from the new date. Choose a different month to set it explicitly, or clear it to derive from the expense date." : "Leave blank to use the expense date's month.")}</small>
           </label>
           <label>

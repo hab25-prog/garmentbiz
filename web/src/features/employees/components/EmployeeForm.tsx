@@ -2,6 +2,8 @@ import { LocalizedText, translateCurrent } from "../../../app/providers/Language
 import { useState, type FormEvent } from "react";
 import type { CreateEmployeeInput } from "../types/employee.types";
 import type { EmployeeInvitationRole } from "../api/employee-invitations.api";
+import { CalendarDateField } from "../../../app/components/CalendarDateField";
+import { calendarInputToGregorian } from "../../../app/calendar/calendar-date";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SALARY_PATTERN = /^\d{1,10}(?:\.\d{1,2})?$/;
@@ -125,13 +127,7 @@ export default function EmployeeForm({
             <LocalizedText text={"The selected role is stored with the invitation and grants access after acceptance."} />
           </small>
         </label>
-        <label>
-          <LocalizedText text={"\n          Hire date\n          "} /><input
-            type="date"
-            value={form.hireDate}
-            onChange={(event) => updateField("hireDate", event.target.value)}
-          />
-        </label>
+        <CalendarDateField label={translateCurrent("Hire date")} value={calendarInputToGregorian(form.hireDate)} onChange={(value) => setForm((current) => ({ ...current, hireDate: value }))} />
         <label>
           <LocalizedText text={"Monthly salary (ETB, optional)"} />
           <input

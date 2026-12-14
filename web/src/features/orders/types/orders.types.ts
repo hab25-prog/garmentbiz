@@ -83,7 +83,8 @@ export type CreateOrderItemInput = {
   unitPrice?: string;
   description?: string;
 };
-export interface CreateOrderInput { customerId: string; orderDate: string; dueDate?: string; notes?: string; items: CreateOrderItemInput[] }
+import type { CalendarDateInput } from "../../../app/calendar/calendar-date";
+export interface CreateOrderInput { customerId: string; orderDate: CalendarDateInput; dueDate?: CalendarDateInput; notes?: string; items: CreateOrderItemInput[] }
 
 export type MaterialEstimateStatus = "COMPLETE" | "INCOMPLETE";
 export type MaterialEstimateLineStatus = "COMPLETE" | "INSUFFICIENT_STOCK" | "NO_COST_LAYERS" | "INVENTORY_DISCREPANCY";
