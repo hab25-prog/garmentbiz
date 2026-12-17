@@ -95,6 +95,15 @@ function decimalThousandths(value: string): bigint | null {
   return BigInt(whole!) * 1000n + BigInt(fraction.padEnd(3, "0"));
 }
 
+export function remainingMaterialQuantity(issued: string, consumed: string, returned: string, wasted: string): string | null {
+  const values = [issued, consumed, returned, wasted].map(decimalThousandths);
+  if (values.some((value) => value === null)) return null;
+  const [issuedValue, consumedValue, returnedValue, wastedValue] = values as [bigint, bigint, bigint, bigint];
+  const remaining = issuedValue - consumedValue - returnedValue - wastedValue;
+  if (remaining < 0n) return null;
+  return `${remaining / 1000n}.${String(remaining % 1000n).padStart(3, "0")}`;
+}
+
 export function reconciliationAmountsMatch(issued: string, consumed: string, returned: string, wasted: string): boolean {
   const issuedValue = decimalThousandths(issued);
   const consumedValue = decimalThousandths(consumed);
@@ -102,6 +111,17 @@ export function reconciliationAmountsMatch(issued: string, consumed: string, ret
   const wastedValue = decimalThousandths(wasted);
   return issuedValue !== null && consumedValue !== null && returnedValue !== null && wastedValue !== null &&
     consumedValue + returnedValue + wastedValue === issuedValue;
+}
+
+/** Validates incremental event quantities without converting decimal strings to floating point. */
+export function reconciliationDeltasWithinAvailable(available: string, consumed: string, returned: string, wasted: string): boolean {
+  const availableValue = decimalThousandths(available);
+  const consumedValue = decimalThousandths(consumed);
+  const returnedValue = decimalThousandths(returned);
+  const wastedValue = decimalThousandths(wasted);
+  return availableValue !== null && consumedValue !== null && returnedValue !== null && wastedValue !== null &&
+    consumedValue + returnedValue + wastedValue > 0n &&
+    consumedValue + returnedValue + wastedValue <= availableValue;
 }
 
 export function materialSuggestionWarning(

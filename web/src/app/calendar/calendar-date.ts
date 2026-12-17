@@ -5,6 +5,7 @@ import {
   parseGregorianDateOnly,
   type CalendarDate,
 } from "../../../../api/src/shared/ethiopian-calendar.ts";
+import type { CalendarDateInput } from "../../../../api/src/shared/ethiopian-calendar.ts";
 
 export type { CalendarDate, CalendarDateInput } from "../../../../api/src/shared/ethiopian-calendar.ts";
 

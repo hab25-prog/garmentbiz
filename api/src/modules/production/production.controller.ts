@@ -29,6 +29,14 @@ const bad = [
   "Issued quantity must equal consumed, returned, and wasted quantities",
   "Returned quantity cannot be reduced",
   "Return quantity exceeds issued quantity",
+  "Cumulative reconciliation cannot exceed the issued quantity",
+  "Cumulative reconciliation totals cannot be reduced",
+  "At least one reconciliation quantity must be positive",
+  "Reconciliation quantity exceeds the remaining FIFO allocation quantity",
+  "Idempotency key is required",
+  "Idempotency key must contain 1 to 128 valid characters",
+  "Idempotency key was already used",
+  "Notes must be text",
   "Labor cost must be non-negative with at most 2 decimal places",
   "Other direct cost must be non-negative with at most 2 decimal places",
   "Markup percentage must be non-negative with at most 2 decimal places",
@@ -58,12 +66,25 @@ export function sanitizeProductionResponse(req: Request, data: unknown) {
   const safeFinancials = roleHasPermission(req.businessPrincipal?.role, "production.materialCosts.read")
     ? data
     : redactFinancialFields(data);
-  return includeEmployeeDetails(req)
+  return stripIdempotencySecrets(includeEmployeeDetails(req)
     ? safeFinancials
-    : restrictNestedEmployeeDetails(safeFinancials);
+    : restrictNestedEmployeeDetails(safeFinancials));
+}
+function stripIdempotencySecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripIdempotencySecrets);
+  if (value === null || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+    .filter(([key]) => key !== "requestHash" && key !== "idempotencyKey" && key !== "_idempotentReplay")
+    .map(([key, entry]) => [key, stripIdempotencySecrets(entry)]));
 }
 function error(res: Response, e: unknown, fallback: string) {
   const message = e instanceof Error ? e.message : fallback;
+  if (e instanceof service.ProductionConflictError) {
+    return res.status(409).json({ success: false, message });
+  }
+  if (e instanceof service.ProductionValidationError) {
+    return res.status(400).json({ success: false, message });
+  }
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034") {
     return res.status(409).json({ success: false, message: "Order or production changed concurrently. Please reload and try again." });
   }
@@ -242,19 +263,25 @@ export async function issue(req: Request, res: Response) {
           success: false,
           message: "materialId and decimal quantity are required",
         });
+    const membershipId = req.businessPrincipal?.membershipId;
+    if (!membershipId) return res.status(401).json({ success: false, message: "Authentication required" });
+    const key = typeof x.idempotencyKey === "string" ? x.idempotencyKey : req.get("Idempotency-Key");
+    if (typeof key !== "string") return res.status(400).json({ success: false, message: "Idempotency key is required" });
     const data = await service.issueMaterial(
       b,
       typeof req.params.id === "string" ? req.params.id : "",
+      membershipId,
       {
         materialId: x.materialId,
         quantity: x.quantity,
+        idempotencyKey: key,
         ...(typeof x.employeeId === "string"
           ? { employeeId: x.employeeId }
           : {}),
         ...(typeof x.notes === "string" ? { notes: x.notes } : {}),
       },
     );
-    return res.status(201).json({ success: true, data: sanitizeProductionResponse(req, data) });
+    return res.status((data as { _idempotentReplay?: boolean })._idempotentReplay ? 200 : 201).json({ success: true, data: sanitizeProductionResponse(req, data) });
   } catch (e) {
     return error(res, e, "Failed to issue material");
   }
@@ -287,15 +314,43 @@ export async function reconcile(req: Request, res: Response) {
             success: false,
             message: `${k} is required as a decimal string`,
           });
+    const membershipId = req.businessPrincipal?.membershipId;
+    if (!membershipId) return res.status(401).json({ success: false, message: "Authentication required" });
     const data = await service.reconcileUsage(
       b,
       typeof req.params.id === "string" ? req.params.id : "",
       typeof req.params.usageId === "string" ? req.params.usageId : "",
+      membershipId,
       x,
     );
-    return res.json({ success: true, data: sanitizeProductionResponse(req, data) });
+    return res.json({ success: true, data: sanitizeProductionResponse(req, data.issue) });
   } catch (e) {
     return error(res, e, "Failed to update material usage");
+  }
+}
+
+export async function reconcileEvent(req: Request, res: Response) {
+  try {
+    const b = business(req, res);
+    if (!b) return;
+    const membershipId = req.businessPrincipal?.membershipId;
+    if (!membershipId) return res.status(401).json({ success: false, message: "Authentication required" });
+    const x = req.body ?? {};
+    for (const key of ["consumedQuantity", "returnedQuantity", "wastedQuantity"]) {
+      if (typeof x[key] !== "string") return res.status(400).json({ success: false, message: `${key} is required as a decimal string` });
+    }
+    const idempotencyKey = typeof x.idempotencyKey === "string" ? x.idempotencyKey : req.get("Idempotency-Key");
+    if (typeof idempotencyKey !== "string") return res.status(400).json({ success: false, message: "Idempotency key is required" });
+    const data = await service.recordReconciliationEvent(
+      b,
+      typeof req.params.id === "string" ? req.params.id : "",
+      typeof req.params.usageId === "string" ? req.params.usageId : "",
+      membershipId,
+      { consumedQuantity: x.consumedQuantity, returnedQuantity: x.returnedQuantity, wastedQuantity: x.wastedQuantity, idempotencyKey, ...(typeof x.notes === "string" ? { notes: x.notes } : {}) },
+    );
+    return res.status(data.replayed ? 200 : 201).json({ success: true, data: sanitizeProductionResponse(req, data) });
+  } catch (e) {
+    return error(res, e, "Failed to record material reconciliation");
   }
 }
 export async function costSheet(req: Request, res: Response) {

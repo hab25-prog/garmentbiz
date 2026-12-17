@@ -94,6 +94,7 @@ model Business {
   orders                               CustomerOrder[]
   productionBatches                    ProductionBatch[]
   productionMaterialUsages             ProductionMaterialUsage[]
+  productionMaterialReconciliationEvents ProductionMaterialReconciliationEvent[]
   expenses                             Expense[]
   expenseAuditLogs                     ExpenseAuditLog[]
   productionCostSheets                 ProductionCostSheet[]
@@ -121,6 +122,7 @@ enum BusinessCodeType {
   ORDER
   INVOICE
   PRODUCTION_BATCH
+  PRODUCTION_MATERIAL_ISSUE
 }
 
 model BusinessCodeSequence {
@@ -207,6 +209,8 @@ model Membership {
   employeeAuditLogs           EmployeeAuditLog[]   @relation("EmployeeAuditActorMembership")
   acceptedEmployeeInvitations EmployeeInvitation[] @relation("EmployeeInvitationAcceptedBy")
   revokedEmployeeInvitations  EmployeeInvitation[] @relation("EmployeeInvitationRevokedBy")
+  issuedProductionMaterialUsages ProductionMaterialUsage[] @relation("ProductionMaterialIssueActor")
+  productionMaterialReconciliationEvents ProductionMaterialReconciliationEvent[] @relation("ProductionMaterialReconciliationActor")
 
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
@@ -1144,6 +1148,18 @@ model ProductionMaterialUsage {
   materialId        String
   employeeId        String?
 
+  // Nullable for existing issue rows. The additive migration CHECK keeps these
+  // issuance snapshot fields either all NULL (legacy) or complete (new issue).
+  // employeeId and notes remain optional; recordedAt is the legacy date fallback.
+  issueReference       String?  @db.VarChar(32)
+  idempotencyKey       String?  @db.VarChar(128)
+  requestHash          String?  @db.VarChar(64)
+  issuedByMembershipId String?
+  issuedAt             DateTime?
+  unitNameSnapshot     String?  @db.VarChar(80)
+  unitCodeSnapshot     String?  @db.VarChar(32)
+  issuedValue          Decimal? @db.Decimal(14, 2)
+
   issuedQuantity   Decimal @db.Decimal(14, 3)
   consumedQuantity Decimal @db.Decimal(14, 3)
   returnedQuantity Decimal @default(0) @db.Decimal(14, 3)
@@ -1159,12 +1175,62 @@ model ProductionMaterialUsage {
   material        Material                 @relation(fields: [materialId], references: [id])
   costAllocations MaterialCostAllocation[]
   employee        Employee?                @relation(fields: [employeeId], references: [id])
+  issuedBy        Membership?               @relation("ProductionMaterialIssueActor", fields: [businessId, issuedByMembershipId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade, map: "ProductionMaterialUsage_issuedByMembership_fkey")
+  reconciliationEvents ProductionMaterialReconciliationEvent[]
 
   recordedAt DateTime @default(now())
 
   @@index([businessId, productionBatchId])
   @@index([materialId])
   @@index([employeeId])
+  @@unique([businessId, id], map: "ProductionMaterialUsage_business_id_key")
+  @@unique([businessId, issueReference], map: "ProductionMaterialUsage_business_issueReference_key")
+  @@unique([businessId, idempotencyKey], map: "ProductionMaterialUsage_business_idempotencyKey_key")
+}
+
+// Events represent incremental reconciliation deltas. Historical aggregate
+// values above are preserved as-is and are not fabricated into old events.
+model ProductionMaterialReconciliationEvent {
+  id                        String   @id @default(cuid())
+  businessId                String
+  productionMaterialUsageId String
+  actorMembershipId         String
+  idempotencyKey            String   @db.VarChar(128)
+  requestHash               String   @db.VarChar(64)
+  consumedQuantity          Decimal  @db.Decimal(14, 3)
+  returnedQuantity          Decimal  @db.Decimal(14, 3)
+  wastedQuantity            Decimal  @db.Decimal(14, 3)
+  notes                     String?
+  recordedAt                DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict, onUpdate: Cascade, map: "ProductionMaterialReconciliationEvent_business_fkey")
+  issue ProductionMaterialUsage @relation(fields: [businessId, productionMaterialUsageId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade, map: "ProductionMaterialReconciliationEvent_issue_fkey")
+  actor Membership @relation("ProductionMaterialReconciliationActor", fields: [businessId, actorMembershipId], references: [businessId, id], onDelete: Restrict, onUpdate: Cascade, map: "ProductionMaterialReconciliationEvent_actor_fkey")
+  costAllocations ProductionMaterialReconciliationAllocation[]
+
+  @@unique([businessId, productionMaterialUsageId, id], map: "ProductionMaterialReconciliationEvent_business_issue_id_key")
+  @@unique([businessId, idempotencyKey], map: "ProductionMaterialReconciliationEvent_biz_idempotency_key")
+  @@index([businessId, productionMaterialUsageId, recordedAt], map: "ProductionMaterialReconciliationEvent_issue_recorded_idx")
+}
+
+// Per-event allocation attribution makes FIFO consumption/return/waste
+// costing explainable and lets returns restore their original cost layers.
+model ProductionMaterialReconciliationAllocation {
+  id                           String  @id @default(cuid())
+  businessId                   String
+  productionMaterialUsageId   String
+  reconciliationEventId        String
+  materialCostAllocationId     String
+  consumedQuantity             Decimal @db.Decimal(14, 3)
+  returnedQuantity             Decimal @db.Decimal(14, 3)
+  wastedQuantity               Decimal @db.Decimal(14, 3)
+  unitCostSnapshot             Decimal @db.Decimal(14, 2)
+
+  event ProductionMaterialReconciliationEvent @relation(fields: [businessId, productionMaterialUsageId, reconciliationEventId], references: [businessId, productionMaterialUsageId, id], onDelete: Restrict, onUpdate: Cascade, map: "ProductionMaterialReconciliationAllocation_event_fkey")
+  issueAllocation MaterialCostAllocation @relation(fields: [businessId, productionMaterialUsageId, materialCostAllocationId], references: [businessId, productionMaterialUsageId, id], onDelete: Restrict, onUpdate: Cascade, map: "ProductionMaterialReconciliationAllocation_issueAllocation_fkey")
+
+  @@unique([reconciliationEventId, materialCostAllocationId], map: "ProductionMaterialReconciliationAllocation_event_allocation_key")
+  @@index([businessId, productionMaterialUsageId], map: "ProductionMaterialReconciliationAllocation_issue_idx")
 }
 
 model MaterialCostAllocation {
@@ -1180,10 +1246,12 @@ model MaterialCostAllocation {
   business                Business                @relation(fields: [businessId], references: [id])
   productionMaterialUsage ProductionMaterialUsage @relation(fields: [productionMaterialUsageId], references: [id])
   materialCostLayer       MaterialCostLayer       @relation(fields: [materialCostLayerId], references: [id])
+  reconciliationAllocations ProductionMaterialReconciliationAllocation[]
 
   createdAt DateTime @default(now())
 
   @@unique([productionMaterialUsageId, materialCostLayerId])
+  @@unique([businessId, productionMaterialUsageId, id], map: "MaterialCostAllocation_business_issue_id_key")
   @@index([businessId, productionMaterialUsageId])
   @@index([materialCostLayerId])
 }

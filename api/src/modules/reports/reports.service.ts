@@ -10,9 +10,13 @@ type Range = ReturnType<typeof parseReportDateRange>;
 type MonthRow = { month: string; amount: Prisma.Decimal | string | null; count: bigint | number };
 type ExpenseMonthRow = MonthRow & { category: string };
 type ProductionRow = {
-  month?: string; orderId?: string; orderNo?: string;
-  actualCost: Prisma.Decimal | string | null;
-  unreconciledCost: Prisma.Decimal | string | null;
+  month?: string | null; orderId?: string | null; orderNo?: string | null; orderGroup?: number;
+  consumptionCost: Prisma.Decimal | string | null;
+  wasteCost: Prisma.Decimal | string | null;
+  legacyCost: Prisma.Decimal | string | null;
+  returnedValue: Prisma.Decimal | string | null;
+  heldValue: Prisma.Decimal | string | null;
+  unavailableHeldCount: bigint | number;
   reconciledCount: bigint | number; unreconciledCount: bigint | number; activeBatchCount: bigint | number;
 };
 type ProductionBatchCountRow = { activeBatchCount: bigint | number };
@@ -135,32 +139,75 @@ export async function getMaterialPurchasesReport(businessId: string, range: Rang
 }
 
 export async function getProductionMaterialCostsReport(businessId: string, range: Range) {
-  const monthly = await prisma.$queryRaw<ProductionRow[]>`
-    SELECT to_char(date_trunc('month', u."recordedAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Africa/Addis_Ababa'), 'YYYY-MM') AS "month",
-      COALESCE(SUM(u."totalCost") FILTER (WHERE u."issuedQuantity" = u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity"), 0) AS "actualCost",
-      COALESCE(SUM(u."totalCost") FILTER (WHERE u."issuedQuantity" <> u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity"), 0) AS "unreconciledCost",
-      COUNT(*) FILTER (WHERE u."issuedQuantity" <> u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity") AS "unreconciledCount",
-      COUNT(DISTINCT b."id") FILTER (WHERE b."status" IN ('PLANNED'::"ProductionStatus", 'IN_PROGRESS'::"ProductionStatus")) AS "activeBatchCount",
-      COUNT(*) FILTER (WHERE u."issuedQuantity" = u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity") AS "reconciledCount"
-    FROM "ProductionMaterialUsage" u
-    JOIN "ProductionBatch" b ON b."id" = u."productionBatchId" AND b."businessId" = u."businessId"
-    WHERE u."businessId" = ${businessId} AND b."status" <> 'CANCELLED'::"ProductionStatus"
-      AND ${periodPredicate(Prisma.sql`u."recordedAt"`, range)}
-    GROUP BY 1 ORDER BY 1
-  `;
-  const orders = await prisma.$queryRaw<ProductionRow[]>`
-    SELECT o."id" AS "orderId", o."orderNo" AS "orderNo",
-      COALESCE(SUM(u."totalCost") FILTER (WHERE u."issuedQuantity" = u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity"), 0) AS "actualCost",
-      COALESCE(SUM(u."totalCost") FILTER (WHERE u."issuedQuantity" <> u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity"), 0) AS "unreconciledCost",
-      COUNT(*) FILTER (WHERE u."issuedQuantity" <> u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity") AS "unreconciledCount",
-      COUNT(DISTINCT b."id") FILTER (WHERE b."status" IN ('PLANNED'::"ProductionStatus", 'IN_PROGRESS'::"ProductionStatus")) AS "activeBatchCount",
-      COUNT(*) FILTER (WHERE u."issuedQuantity" = u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity") AS "reconciledCount"
-    FROM "ProductionMaterialUsage" u
-    JOIN "ProductionBatch" b ON b."id" = u."productionBatchId" AND b."businessId" = u."businessId"
-    JOIN "CustomerOrder" o ON o."id" = b."orderId" AND o."businessId" = b."businessId"
-    WHERE u."businessId" = ${businessId} AND b."status" <> 'CANCELLED'::"ProductionStatus"
-      AND ${periodPredicate(Prisma.sql`u."recordedAt"`, range)}
-    GROUP BY o."id", o."orderNo" ORDER BY o."orderNo"
+  const rows = await prisma.$queryRaw<ProductionRow[]>`
+    WITH issue_period AS (
+      SELECT to_char(date_trunc('month', u."recordedAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Africa/Addis_Ababa'), 'YYYY-MM') AS "month",
+        o."id" AS "orderId", o."orderNo" AS "orderNo", b."id" AS "batchId", b."status" AS "batchStatus",
+        CASE WHEN u."issueReference" IS NULL THEN
+          CASE WHEN history."hasEvents" THEN GREATEST(0, u."totalCost" - history."eventCost")
+               WHEN u."issuedQuantity" = u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity" THEN u."totalCost"
+               ELSE 0 END
+          ELSE 0 END AS "legacyCost",
+        CASE WHEN u."issueReference" IS NULL THEN GREATEST(0, COALESCE(allReturns."value", 0) - history."eventReturnedValue") ELSE 0 END AS "legacyReturnedValue",
+        CASE WHEN u."issueReference" IS NOT NULL THEN GREATEST(0, u."issuedValue" - u."totalCost" - COALESCE(allReturns."value", 0)) ELSE 0 END AS "heldValue",
+        CASE WHEN u."issueReference" IS NULL AND u."issuedQuantity" <> u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity" THEN 1 ELSE 0 END AS "unavailableHeldCount",
+        CASE WHEN u."issuedQuantity" = u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity" THEN 1 ELSE 0 END AS "reconciledCount",
+        CASE WHEN u."issuedQuantity" <> u."consumedQuantity" + u."returnedQuantity" + u."wastedQuantity" THEN 1 ELSE 0 END AS "unreconciledCount"
+      FROM "ProductionMaterialUsage" u
+      JOIN "ProductionBatch" b ON b."id" = u."productionBatchId" AND b."businessId" = u."businessId"
+      JOIN "CustomerOrder" o ON o."id" = b."orderId" AND o."businessId" = b."businessId"
+      LEFT JOIN LATERAL (
+        SELECT EXISTS (SELECT 1 FROM "ProductionMaterialReconciliationEvent" e WHERE e."businessId" = u."businessId" AND e."productionMaterialUsageId" = u."id") AS "hasEvents",
+          ROUND(COALESCE(SUM((ra."consumedQuantity" + ra."wastedQuantity") * ra."unitCostSnapshot"), 0), 2) AS "eventCost",
+          COALESCE(SUM(ra."returnedQuantity" * ra."unitCostSnapshot"), 0) AS "eventReturnedValue"
+        FROM "ProductionMaterialReconciliationEvent" e
+        LEFT JOIN "ProductionMaterialReconciliationAllocation" ra ON ra."reconciliationEventId" = e."id"
+        WHERE e."businessId" = u."businessId" AND e."productionMaterialUsageId" = u."id"
+      ) history ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT SUM(a."returnedQuantity" * a."unitCostSnapshot") AS "value"
+        FROM "MaterialCostAllocation" a WHERE a."businessId" = u."businessId" AND a."productionMaterialUsageId" = u."id"
+      ) allReturns ON TRUE
+      WHERE u."businessId" = ${businessId} AND b."status" <> 'CANCELLED'::"ProductionStatus"
+        AND ${periodPredicate(Prisma.sql`u."recordedAt"`, range)}
+    ), event_period AS (
+      SELECT to_char(date_trunc('month', e."recordedAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Africa/Addis_Ababa'), 'YYYY-MM') AS "month",
+        o."id" AS "orderId", o."orderNo" AS "orderNo",
+        SUM(ra."consumedQuantity" * ra."unitCostSnapshot") AS "consumptionCost",
+        SUM(ra."wastedQuantity" * ra."unitCostSnapshot") AS "wasteCost",
+        SUM(ra."returnedQuantity" * ra."unitCostSnapshot") AS "returnedValue"
+      FROM "ProductionMaterialReconciliationEvent" e
+      JOIN "ProductionMaterialReconciliationAllocation" ra ON ra."businessId" = e."businessId"
+        AND ra."productionMaterialUsageId" = e."productionMaterialUsageId" AND ra."reconciliationEventId" = e."id"
+      JOIN "ProductionMaterialUsage" u ON u."businessId" = e."businessId" AND u."id" = e."productionMaterialUsageId"
+      JOIN "ProductionBatch" b ON b."businessId" = u."businessId" AND b."id" = u."productionBatchId"
+      JOIN "CustomerOrder" o ON o."businessId" = b."businessId" AND o."id" = b."orderId"
+      WHERE e."businessId" = ${businessId} AND b."status" <> 'CANCELLED'::"ProductionStatus"
+        AND ${periodPredicate(Prisma.sql`e."recordedAt"`, range)}
+      GROUP BY 1, 2, 3
+    ), combined AS (
+      SELECT "month", "orderId", "orderNo", 0::numeric AS "consumptionCost", 0::numeric AS "wasteCost",
+        "legacyCost" AS "legacyCost", "legacyReturnedValue" AS "returnedValue", "heldValue",
+        "unavailableHeldCount", "reconciledCount", "unreconciledCount", "batchId", "batchStatus"
+      FROM issue_period
+      UNION ALL
+      SELECT "month", "orderId", "orderNo", "consumptionCost", "wasteCost", 0::numeric,
+        "returnedValue", 0::numeric, 0, 0, 0, NULL::text, NULL::"ProductionStatus"
+      FROM event_period
+    )
+    SELECT "month", "orderId", "orderNo", GROUPING("month") AS "orderGroup",
+      COALESCE(SUM("consumptionCost"), 0) AS "consumptionCost",
+      COALESCE(SUM("wasteCost"), 0) AS "wasteCost",
+      COALESCE(SUM("legacyCost"), 0) AS "legacyCost",
+      COALESCE(SUM("returnedValue"), 0) AS "returnedValue",
+      COALESCE(SUM("heldValue"), 0) AS "heldValue",
+      COALESCE(SUM("unavailableHeldCount"), 0) AS "unavailableHeldCount",
+      COALESCE(SUM("reconciledCount"), 0) AS "reconciledCount",
+      COALESCE(SUM("unreconciledCount"), 0) AS "unreconciledCount",
+      COUNT(DISTINCT "batchId") FILTER (WHERE "batchStatus" IN ('PLANNED'::"ProductionStatus", 'IN_PROGRESS'::"ProductionStatus")) AS "activeBatchCount"
+    FROM combined
+    GROUP BY GROUPING SETS (("month"), ("orderId", "orderNo"))
+    ORDER BY "orderGroup", "month", "orderNo"
   `;
   const [batchCount] = await prisma.$queryRaw<ProductionBatchCountRow[]>`
     SELECT COUNT(DISTINCT b."id") FILTER (WHERE b."status" IN ('PLANNED'::"ProductionStatus", 'IN_PROGRESS'::"ProductionStatus")) AS "activeBatchCount"
@@ -169,32 +216,49 @@ export async function getProductionMaterialCostsReport(businessId: string, range
     WHERE u."businessId" = ${businessId} AND b."status" <> 'CANCELLED'::"ProductionStatus"
       AND ${periodPredicate(Prisma.sql`u."recordedAt"`, range)}
   `;
-  const months = monthsInRange(range.from, range.to).map((month) => {
-    const row = monthly.find((candidate) => candidate.month === month);
+  const monthRows = rows.filter((row) => row.orderGroup === 0 && row.month);
+  const orderRows = rows.filter((row) => row.orderGroup === 1 && row.orderId);
+  const toMetrics = (row: ProductionRow) => {
+    const consumption = dec(row.consumptionCost), waste = dec(row.wasteCost), legacy = dec(row.legacyCost);
+    const held = dec(row.heldValue), returned = dec(row.returnedValue);
     return {
-      month, reconciledActualETB: money(dec(row?.actualCost)),
-      unreconciledUsageCostETB: money(dec(row?.unreconciledCost)),
-      reconciledUsageCount: integer(row?.reconciledCount), unreconciledUsageCount: integer(row?.unreconciledCount),
-      activeBatchCountWithUsage: integer(row?.activeBatchCount),
+      recognizedConsumptionCostETB: money(consumption), recognizedWasteCostETB: money(waste),
+      legacyReconciledCostETB: money(legacy), reconciledActualETB: money(consumption.add(waste).add(legacy)),
+      returnedInventoryValueETB: money(returned), heldMaterialValueETB: money(held),
+      // Compatibility alias. New consumers should use heldMaterialValueETB.
+      unreconciledUsageCostETB: money(held),
+      heldValueUnavailableUsageCount: integer(row.unavailableHeldCount),
+      reconciledUsageCount: integer(row.reconciledCount), unreconciledUsageCount: integer(row.unreconciledCount),
+      activeBatchCountWithUsage: integer(row.activeBatchCount),
+    };
+  };
+  const months = monthsInRange(range.from, range.to).map((month) => {
+    const row = monthRows.find((candidate) => candidate.month === month);
+    return {
+      month, ...toMetrics(row ?? { consumptionCost: null, wasteCost: null, legacyCost: null, returnedValue: null, heldValue: null,
+        unavailableHeldCount: 0, reconciledCount: 0, unreconciledCount: 0, activeBatchCount: 0 }),
     };
   });
-  const total = months.reduce((sum, row) => sum.add(row.reconciledActualETB), new D(0));
-  const unreconciledCost = months.reduce((sum, row) => sum.add(row.unreconciledUsageCostETB), new D(0));
+  const sumMetric = (key: "recognizedConsumptionCostETB" | "recognizedWasteCostETB" | "legacyReconciledCostETB" | "returnedInventoryValueETB" | "heldMaterialValueETB") =>
+    months.reduce((sum, row) => sum.add(row[key]), new D(0)).toFixed(2);
   const unreconciled = months.reduce((sum, row) => sum + row.unreconciledUsageCount, 0);
   const active = integer(batchCount?.activeBatchCount);
   return {
-    period: reportPeriod(range), currency: "ETB" as const, reconciledActualETB: money(total),
-    unreconciledUsageCostETB: money(unreconciledCost),
+    period: reportPeriod(range), currency: "ETB" as const,
+    recognizedConsumptionCostETB: sumMetric("recognizedConsumptionCostETB"),
+    recognizedWasteCostETB: sumMetric("recognizedWasteCostETB"),
+    legacyReconciledCostETB: sumMetric("legacyReconciledCostETB"),
+    reconciledActualETB: months.reduce((sum, row) => sum.add(row.reconciledActualETB), new D(0)).toFixed(2),
+    returnedInventoryValueETB: sumMetric("returnedInventoryValueETB"),
+    heldMaterialValueETB: sumMetric("heldMaterialValueETB"),
+    // Compatibility alias. This value is provisional held inventory, not expense.
+    unreconciledUsageCostETB: sumMetric("heldMaterialValueETB"),
+    heldValueUnavailableUsageCount: months.reduce((sum, row) => sum + row.heldValueUnavailableUsageCount, 0),
     reconciledUsageCount: months.reduce((sum, row) => sum + row.reconciledUsageCount, 0),
     unreconciledUsageCount: unreconciled, activeBatchCountWithUsage: active,
     isProvisional: unreconciled > 0 || active > 0, months,
-    byOrder: orders.map((row) => ({
-      orderId: row.orderId, orderNumber: row.orderNo, reconciledActualETB: money(dec(row.actualCost)),
-      unreconciledUsageCostETB: money(dec(row.unreconciledCost)),
-      reconciledUsageCount: integer(row.reconciledCount), unreconciledUsageCount: integer(row.unreconciledCount),
-      activeBatchCountWithUsage: integer(row.activeBatchCount),
-    })),
-    source: "Reconciled ProductionMaterialUsage.totalCost; cancelled batches excluded; ProductionCostSheet.materialCost not added.",
+    byOrder: orderRows.map((row) => ({ orderId: row.orderId, orderNumber: row.orderNo, ...toMetrics(row) })),
+    source: "Event-backed consumed and wasted FIFO costs use reconciliation event recordedAt. Legacy aggregate cost without events, and any preserved pre-event legacy cost portion, use the original issue recordedAt and are shown as legacy reconciled cost. Returned FIFO value restores inventory and is not production expense. Held material value is provisional, uses current issue snapshots, and is not recognized cost. Cancelled batches excluded; ProductionCostSheet.materialCost is not added.",
   };
 }
 

@@ -18,11 +18,13 @@ import {
   useProductionMaterialSuggestions,
   useProductionUsage,
   useReconcileUsage,
+  useReconcileUsageEvent,
   useSaveProductionCost,
   useUpdateProductionStatus,
 } from "../hooks/useProduction";
 import type {
   CostSheetInput,
+  MaterialUsage,
   ProductionBatch,
   ProductionMaterialSuggestion,
   ProductionStatus,
@@ -34,7 +36,10 @@ import {
   isPositiveMaterialQuantity,
   materialSuggestionWarning,
   reconciliationAmountsMatch,
+  reconciliationDeltasWithinAvailable,
+  remainingMaterialQuantity,
 } from "../utils/batch-sizing";
+import { clearProductionMaterialRetry, prepareProductionMaterialRetry, readPendingProductionMaterialRequests, type PendingProductionMaterialRequest, type ProductionMaterialRetryPayload } from "../utils/production-material-retry";
 import "./production.css";
 
 const transitions: Record<ProductionStatus, ProductionStatus[]> = {
@@ -311,7 +316,7 @@ function CreateBatchForm({
 
 function BatchDialog({ id, onClose, initialTab = "Overview" }: { id: string; onClose: () => void; initialTab?: string }) {
   const toast = useToast();
-  const { membership } = useAuth();
+  const { membership, user } = useAuth();
   const [tab, setTab] = useState(initialTab);
   const q = useProductionDetail(id);
   const usage = useProductionUsage(id);
@@ -320,17 +325,57 @@ function BatchDialog({ id, onClose, initialTab = "Overview" }: { id: string; onC
   const statusMutation = useUpdateProductionStatus();
   const issue = useIssueMaterial();
   const reconcile = useReconcileUsage();
+  const reconcileEvent = useReconcileUsageEvent();
   const save = useSaveProductionCost();
   const calculate = useCalculateProductionCost();
+  const retryScope = membership?.business.id && user?.id ? `${membership.business.id}:${user.id}:${id}` : "";
   const [reconcileError, setReconcileError] = useState<string | null>(null);
   const [issueQuantities, setIssueQuantities] = useState<Record<string, string>>({});
   const [issueConfirmation, setIssueConfirmation] = useState<{ material: ProductionMaterialSuggestion; quantity: string; notes: string } | null>(null);
+  const [pendingMaterialState, setPendingMaterialState] = useState(() => readPendingProductionMaterialRequests(retryScope));
+  const pendingMaterialRequests = pendingMaterialState.ok ? pendingMaterialState.requests : [];
+  const retryStorageWarning = pendingMaterialState.ok ? null : "Saved production requests could not be read. Do not clear browser storage; retry storage must be recovered first.";
   const issueLock = useRef(false);
+  const reconcileLock = useRef(false);
   const dialogRef = useRef<HTMLElement | null>(null);
   const { onKeyDown } = useAccessibleDialog({ open: true, dialogRef, onEscape: onClose });
   const batch = q.data;
   const canManageProduction = productionManagerRoles.has(membership?.role ?? "");
   const canIssueMaterials = canManageProduction && Boolean(batch && ["PLANNED", "IN_PROGRESS"].includes(batch.status));
+
+  function refreshPendingMaterialRequests() {
+    if (!retryScope) return;
+    const result = readPendingProductionMaterialRequests(retryScope);
+    setPendingMaterialState(result);
+  }
+
+  async function sendSavedMaterialRequest(request: PendingProductionMaterialRequest) {
+    if (issueLock.current || reconcileLock.current) return;
+    if (request.payload.kind === "issue") issueLock.current = true;
+    else reconcileLock.current = true;
+    try {
+      if (request.payload.kind === "issue") {
+        await issue.mutateAsync({ id, materialId: request.payload.materialId, quantity: request.payload.quantity, ...(request.payload.notes ? { notes: request.payload.notes } : {}), idempotencyKey: request.key });
+      } else {
+        await reconcileEvent.mutateAsync({ id, usageId: request.payload.usageId, consumedQuantity: request.payload.consumedQuantity, returnedQuantity: request.payload.returnedQuantity, wastedQuantity: request.payload.wastedQuantity, ...(request.payload.notes ? { notes: request.payload.notes } : {}), idempotencyKey: request.key });
+      }
+      const cleared = clearProductionMaterialRetry(retryScope, request.key);
+      refreshPendingMaterialRequests();
+      toast.success(request.payload.kind === "issue" ? "Material issue recorded." : "Material reconciliation recorded.");
+      if (!cleared) toast.info("The request succeeded, but its saved retry record could not be cleared. Resolve it below before repeating the same operation.");
+      if (request.payload.kind === "issue") {
+        const materialId = request.payload.materialId;
+        setIssueQuantities((current) => { const next = { ...current }; delete next[materialId]; return next; });
+        setIssueConfirmation(null);
+      }
+    } catch (error) {
+      refreshPendingMaterialRequests();
+      toast.error(error instanceof Error ? error.message : "The request result is uncertain. Retry the saved request without changing its details.");
+    } finally {
+      issueLock.current = false;
+      reconcileLock.current = false;
+    }
+  }
 
   async function statusSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -358,41 +403,59 @@ function BatchDialog({ id, onClose, initialTab = "Overview" }: { id: string; onC
   }
 
   async function confirmIssue() {
-    if (!issueConfirmation || issueLock.current) return;
-    issueLock.current = true;
-    try {
-      await issue.mutateAsync({ id, materialId: issueConfirmation.material.materialId, quantity: issueConfirmation.quantity, ...(issueConfirmation.notes ? { notes: issueConfirmation.notes } : {}) });
-      setIssueQuantities((current) => {
-        const next = { ...current };
-        delete next[issueConfirmation.material.materialId];
-        return next;
-      });
-      toast.success("Material issued to production.");
-      setIssueConfirmation(null);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to issue material");
-    } finally {
-      issueLock.current = false;
-    }
-  }
-
-  async function reconcileSubmit(event: FormEvent<HTMLFormElement>, usageId: string, issued: string) {
-    event.preventDefault();
-    setReconcileError(null);
-    const form = new FormData(event.currentTarget);
-    const consumed = String(form.get("consumed"));
-    const returned = String(form.get("returned"));
-    const wasted = String(form.get("wasted"));
-    if (!reconciliationAmountsMatch(issued, consumed, returned, wasted)) {
-      setReconcileError("Consumed, returned, and wasted quantities must add up to the issued quantity.");
+    if (!issueConfirmation || issueLock.current || !retryScope) return;
+    const payload: ProductionMaterialRetryPayload = { kind: "issue", materialId: issueConfirmation.material.materialId, quantity: issueConfirmation.quantity, notes: issueConfirmation.notes };
+    const prepared = prepareProductionMaterialRetry(retryScope, payload);
+    if (!prepared.ok) {
+      toast.error(prepared.error === "storage-unavailable" ? "Retry storage is unavailable. The issue was not submitted." : prepared.error === "malformed-storage" ? "A saved production retry record is invalid. The issue was not submitted." : prepared.error === "secure-crypto-unavailable" ? "Secure retry protection is unavailable. The issue was not submitted." : "The material issue request is invalid.");
       return;
     }
-    try {
-      await reconcile.mutateAsync({ id, usageId, consumedQuantity: consumed, returnedQuantity: returned, wastedQuantity: wasted });
-      toast.success("Material usage reconciled.");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to reconcile usage");
+    if (prepared.reused) {
+      toast.info("This exact issue already has an unresolved saved request. Retry that request below before creating another issue with the same details.");
+      return;
     }
+    refreshPendingMaterialRequests();
+    await sendSavedMaterialRequest(prepared.request);
+  }
+
+  async function reconcileSubmit(event: FormEvent<HTMLFormElement>, record: MaterialUsage) {
+    event.preventDefault();
+    if (reconcileLock.current || !retryScope) return;
+    setReconcileError(null);
+    const form = new FormData(event.currentTarget);
+    const consumed = String(form.get("consumed") ?? "").trim();
+    const returned = String(form.get("returned") ?? "").trim();
+    const wasted = String(form.get("wasted") ?? "").trim();
+    if (record.isLegacyIssue) {
+      if (!reconciliationAmountsMatch(record.issuedQuantity, consumed, returned, wasted)) {
+        setReconcileError("For a legacy issue, cumulative consumed, returned, and wasted totals must add up to the issued quantity.");
+        return;
+      }
+      reconcileLock.current = true;
+      try {
+        await reconcile.mutateAsync({ id, usageId: record.id, consumedQuantity: consumed, returnedQuantity: returned, wastedQuantity: wasted });
+        toast.success("Legacy material usage reconciled.");
+      } catch (error) { toast.error(error instanceof Error ? error.message : "Unable to reconcile usage"); }
+      finally { reconcileLock.current = false; }
+      return;
+    }
+    const held = remainingMaterialQuantity(record.issuedQuantity, record.consumedQuantity, record.returnedQuantity, record.wastedQuantity);
+    if (!held || !reconciliationDeltasWithinAvailable(held, consumed, returned, wasted)) {
+      setReconcileError("Enter positive reconciliation changes that do not exceed this issue's held quantity.");
+      return;
+    }
+    const payload: ProductionMaterialRetryPayload = { kind: "reconciliation", usageId: record.id, consumedQuantity: consumed, returnedQuantity: returned, wastedQuantity: wasted, notes: String(form.get("notes") ?? "").trim() };
+    const prepared = prepareProductionMaterialRetry(retryScope, payload);
+    if (!prepared.ok) {
+      setReconcileError(prepared.error === "storage-unavailable" ? "Retry storage is unavailable. The reconciliation was not submitted." : prepared.error === "malformed-storage" ? "A saved production retry record is invalid. The reconciliation was not submitted." : "Secure retry protection is unavailable. The reconciliation was not submitted.");
+      return;
+    }
+    if (prepared.reused) {
+      setReconcileError("This exact reconciliation already has an unresolved saved request. Retry that request below before creating it again.");
+      return;
+    }
+    refreshPendingMaterialRequests();
+    await sendSavedMaterialRequest(prepared.request);
   }
 
   async function saveCost(event: FormEvent<HTMLFormElement>) {
@@ -485,6 +548,29 @@ function BatchDialog({ id, onClose, initialTab = "Overview" }: { id: string; onC
                         </>}
                   </section>
                 )}
+                {tab === "Materials" && (retryStorageWarning || pendingMaterialRequests.length > 0) && (
+                  <section className="production-card production-pending-requests" aria-labelledby="production-pending-title">
+                    <h3 id="production-pending-title"><LocalizedText text="Unresolved material requests" /></h3>
+                    {retryStorageWarning && <p role="alert"><LocalizedText text={retryStorageWarning} /></p>}
+                    <p className="production-inline-note"><LocalizedText text="A saved request may already have succeeded. Retry it with its original details and key; changed requests use separate keys and do not erase this record." /></p>
+                    {pendingMaterialRequests.map((request) => {
+                      const issuePayload = request.payload.kind === "issue" ? request.payload : null;
+                      const reconciliationPayload = request.payload.kind === "reconciliation" ? request.payload : null;
+                      return <article key={request.key} className="production-pending-request">
+                        <div>
+                          <strong><LocalizedText text={request.payload.kind === "issue" ? "Material issue retry" : "Reconciliation retry"} /></strong>
+                          <p>{issuePayload
+                            ? `${issuePayload.quantity} · ${suggestions.data?.materials.find((material) => material.materialId === issuePayload.materialId)?.materialName ?? usage.data?.find((record) => record.materialId === issuePayload.materialId)?.material.name ?? issuePayload.materialId}`
+                            : `${translateCurrent("Consumed")}: ${reconciliationPayload?.consumedQuantity} · ${translateCurrent("Returned quantity")}: ${reconciliationPayload?.returnedQuantity} · ${translateCurrent("Wasted quantity")}: ${reconciliationPayload?.wastedQuantity}`}</p>
+                          <small>{translateCurrent("Saved request key")}: <code>{request.key}</code></small>
+                        </div>
+                        <button type="button" disabled={issue.isPending || reconcileEvent.isPending} onClick={() => void sendSavedMaterialRequest(request)}>
+                          <LocalizedText text={issue.isPending || reconcileEvent.isPending ? "Retrying…" : "Retry saved request"} />
+                        </button>
+                      </article>;
+                    })}
+                  </section>
+                )}
                 {tab === "Materials" && (
                   <section className="production-card">
                     <h3><LocalizedText text="Material usage" /></h3>
@@ -493,18 +579,54 @@ function BatchDialog({ id, onClose, initialTab = "Overview" }: { id: string; onC
                         : (usage.data ?? []).length === 0 ? <p><LocalizedText text="No materials issued yet." /></p>
                           : <>
                             {reconcileError && <p role="alert">{translateCurrent(reconcileError)}</p>}
-                            {(usage.data ?? []).map((record) => <form className="usage-row" key={record.id} onSubmit={(event) => void reconcileSubmit(event, record.id, record.issuedQuantity)}>
-                              <strong>{record.material.name} · {record.issuedQuantity} {record.material.unit.name} <LocalizedText text=" issued" /></strong>
-                              <span><LocalizedText text="Unit cost " />{money(record.unitCostSnapshot)}<LocalizedText text=" · Total " />{money(record.totalCost)}</span>
-                              {canManageProduction && <>
-                                <div className="production-fields">
-                                  <label><LocalizedText text="Consumed" /><input name="consumed" type="number" min="0" step="0.001" defaultValue={record.consumedQuantity} required /></label>
-                                  <label><LocalizedText text="Returned" /><input name="returned" type="number" min="0" step="0.001" defaultValue={record.returnedQuantity} required /></label>
-                                  <label><LocalizedText text="Wasted" /><input name="wasted" type="number" min="0" step="0.001" defaultValue={record.wastedQuantity} required /></label>
+                            {(usage.data ?? []).map((record) => {
+                              const held = remainingMaterialQuantity(record.issuedQuantity, record.consumedQuantity, record.returnedQuantity, record.wastedQuantity);
+                              return <article className="usage-row" key={record.id}>
+                                <div className="production-issue-title">
+                                  <strong>{record.issueReference ?? translateCurrent("Legacy material issue")} · {record.material.name}</strong>
+                                  <span>{record.issuedQuantity} {record.material.unit.name} · {record.issuedAt ? formatAppDate(record.issuedAt, { dateStyle: "medium", timeStyle: "short" }) : translateCurrent("Issue time unavailable")}</span>
                                 </div>
-                                <button disabled={reconcile.isPending}><LocalizedText text="Save reconciliation" /></button>
-                              </>}
-                            </form>)}
+                                <dl className="production-issue-metrics">
+                                  <QuantityMetric label="Gross issued" value={record.issuedQuantity} unit={record.material.unit.code} />
+                                  <QuantityMetric label="Issued value" value={record.issuedValue ? money(record.issuedValue) : translateCurrent("Unavailable")} unit="" />
+                                  <QuantityMetric label="Issued by" value={record.issuedByName ?? translateCurrent("Unavailable")} unit="" />
+                                  <QuantityMetric label="Consumed" value={record.consumedQuantity} unit={record.material.unit.code} />
+                                  <QuantityMetric label="Returned quantity" value={record.returnedQuantity} unit={record.material.unit.code} />
+                                  <QuantityMetric label="Wasted quantity" value={record.wastedQuantity} unit={record.material.unit.code} />
+                                  <QuantityMetric label="Unreconciled / still held" value={held ?? translateCurrent("Inconsistent")} unit={held ? record.material.unit.code : ""} emphasized />
+                                </dl>
+                                {(record.costAllocations ?? []).length > 0 && <details className="production-fifo-details">
+                                  <summary><LocalizedText text="FIFO issue allocations" /></summary>
+                                  {record.costAllocations!.map((allocation) => <p key={allocation.id}>
+                                    {allocation.materialCostLayer?.receivedAt ? `${translateCurrent("Layer received")}: ${formatAppDate(allocation.materialCostLayer.receivedAt, { dateStyle: "medium" })} · ` : ""}
+                                    <LocalizedText text="Allocated" /> {allocation.allocatedQuantity} · <LocalizedText text="Returned quantity" /> {allocation.returnedQuantity} {record.material.unit.code}
+                                  </p>)}
+                                </details>}
+                                {record.isLegacyIssue && <p className="production-inline-note"><LocalizedText text="Legacy issue record: its saved cumulative reconciliation totals are preserved." /></p>}
+                                {(record.reconciliationEvents ?? []).length > 0 && <div className="production-event-history">
+                                  <h4><LocalizedText text="Reconciliation history" /></h4>
+                                  {record.reconciliationEvents!.map((event) => <article key={event.id}>
+                                    <strong>{formatAppDate(event.recordedAt, { dateStyle: "medium", timeStyle: "short" })} · {event.actorName}</strong>
+                                    <span><LocalizedText text="Consumed" /> {event.consumedQuantity} · <LocalizedText text="Returned quantity" /> {event.returnedQuantity} · <LocalizedText text="Wasted quantity" /> {event.wastedQuantity} {record.material.unit.code}</span>
+                                    {event.notes && <p>{event.notes}</p>}
+                                    {(event.costAllocations ?? []).length > 0 && <details><summary><LocalizedText text="FIFO allocation details" /></summary>
+                                      {event.costAllocations!.map((allocation) => <p key={allocation.id}><LocalizedText text="Allocation" /> {allocation.materialCostAllocationId}: <LocalizedText text="Consumed" /> {allocation.consumedQuantity}, <LocalizedText text="Returned quantity" /> {allocation.returnedQuantity}, <LocalizedText text="Wasted quantity" /> {allocation.wastedQuantity} · {money(allocation.unitCostSnapshot)}/{record.material.unit.code}</p>)}
+                                    </details>}
+                                  </article>)}
+                                </div>}
+                                {canManageProduction && held !== null && (record.isLegacyIssue || held !== "0.000") && <form className="usage-reconciliation-form" onSubmit={(event) => void reconcileSubmit(event, record)}>
+                                  <h4><LocalizedText text={record.isLegacyIssue ? "Update legacy reconciliation totals" : "Record reconciliation changes"} /></h4>
+                                  {!record.isLegacyIssue && <p className="production-inline-note"><LocalizedText text="Enter additional quantities for this issue. They are changes, not cumulative totals." /> <LocalizedText text="Available held quantity:" /> {held} {record.material.unit.code}</p>}
+                                  <div className="production-fields">
+                                    <label><LocalizedText text={record.isLegacyIssue ? "Cumulative consumed" : "Additional consumed"} /><input name="consumed" type="number" min="0" max={record.isLegacyIssue ? record.issuedQuantity : held} step="0.001" defaultValue={record.isLegacyIssue ? record.consumedQuantity : "0"} required /></label>
+                                    <label><LocalizedText text={record.isLegacyIssue ? "Cumulative returned" : "Additional returned"} /><input name="returned" type="number" min="0" max={record.isLegacyIssue ? record.issuedQuantity : held} step="0.001" defaultValue={record.isLegacyIssue ? record.returnedQuantity : "0"} required /></label>
+                                    <label><LocalizedText text={record.isLegacyIssue ? "Cumulative wasted" : "Additional wasted"} /><input name="wasted" type="number" min="0" max={record.isLegacyIssue ? record.issuedQuantity : held} step="0.001" defaultValue={record.isLegacyIssue ? record.wastedQuantity : "0"} required /></label>
+                                    {!record.isLegacyIssue && <label><LocalizedText text="Notes" /><input name="notes" /></label>}
+                                  </div>
+                                  <button disabled={reconcile.isPending || reconcileEvent.isPending}><LocalizedText text={reconcile.isPending || reconcileEvent.isPending ? "Saving reconciliation…" : "Save reconciliation"} /></button>
+                                </form>}
+                              </article>;
+                            })}
                           </>}
                   </section>
                 )}

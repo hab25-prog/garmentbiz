@@ -1,9 +1,64 @@
+import { createHash } from "node:crypto";
 import { Prisma } from "../../../generated/prisma/client.js";
 import { prisma } from "../../database/prisma.js";
 import { nextBusinessCode } from "../business-codes/business-codes.service.js";
 
 const D = Prisma.Decimal;
 type Tx = Prisma.TransactionClient;
+const MAX_IDEMPOTENT_ATTEMPTS = 3;
+
+export class ProductionConflictError extends Error {
+  constructor(message: string) { super(message); this.name = "ProductionConflictError"; }
+}
+
+export class ProductionValidationError extends Error {
+  constructor(message: string) { super(message); this.name = "ProductionValidationError"; }
+}
+
+export class ProductionIdempotencyConflictError extends ProductionConflictError {
+  constructor(message = "This idempotency key was already used for a different production request") {
+    super(message);
+    this.name = "ProductionIdempotencyConflictError";
+  }
+}
+
+export class InventoryDiscrepancyError extends ProductionConflictError {
+  constructor(message: string) { super(message); this.name = "InventoryDiscrepancyError"; }
+}
+
+function normalizedNote(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new Error("Notes must be text");
+  const result = value.trim();
+  return result || null;
+}
+
+function normalizedIdempotencyKey(value: unknown): string {
+  if (typeof value !== "string") throw new Error("Idempotency key is required");
+  const key = value.trim();
+  if (!key || key.length > 128 || /[\r\n\0]/.test(key)) throw new Error("Idempotency key must contain 1 to 128 valid characters");
+  return key;
+}
+
+function fingerprint(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value), "utf8").digest("hex");
+}
+
+function knownPrismaError(error: unknown, code: string): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === code;
+}
+
+async function runSerializableRetry<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
+  for (let attempt = 0; attempt < MAX_IDEMPOTENT_ATTEMPTS; attempt += 1) {
+    try {
+      return await prisma.$transaction(work, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (knownPrismaError(error, "P2034") && attempt < MAX_IDEMPOTENT_ATTEMPTS - 1) continue;
+      throw error;
+    }
+  }
+  throw new ProductionConflictError("Production request could not be completed safely. Retry the unchanged request.");
+}
 function batchInclude(includeEmployeeDetails: boolean) {
   return {
     order: { include: { customer: true } },
@@ -16,7 +71,7 @@ function batchInclude(includeEmployeeDetails: boolean) {
     costSheet: true,
   } as const;
 }
-function decimal(value: unknown, name: string, scale: number, allowZero = true) { let v: Prisma.Decimal; try { v = new D(String(value)); } catch { throw new Error(`${name} must be a valid number`); } if (!v.isFinite() || v.isNegative() || (!allowZero && v.isZero()) || v.decimalPlaces() > scale) throw new Error(`${name} must be ${allowZero ? "non-negative" : "positive"} with at most ${scale} decimal places`); return v; }
+function decimal(value: unknown, name: string, scale: number, allowZero = true) { let v: Prisma.Decimal; try { v = new D(String(value)); } catch { throw new ProductionValidationError(`${name} must be a valid number`); } if (!v.isFinite() || v.isNegative() || (!allowZero && v.isZero()) || v.decimalPlaces() > scale) throw new ProductionValidationError(`${name} must be ${allowZero ? "non-negative" : "positive"} with at most ${scale} decimal places`); return v; }
 function validDate(value: unknown, name: string) { if (value === undefined || value === null || value === "") return undefined; if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) throw new Error(`${name} must be a valid date`); return new Date(value); }
 function isRetryableTransactionError(error: unknown) { return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034"; }
 async function withSerializableRetry<T>(operation: (tx: Tx) => Promise<T>): Promise<T> { for (let attempt = 0; attempt < 3; attempt++) { try { return await prisma.$transaction(operation, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }); } catch (error) { if (!isRetryableTransactionError(error) || attempt === 2) throw error; } } throw new Error("The production update could not be completed. Please try again."); }
@@ -349,11 +404,331 @@ export async function getMaterialSuggestions(businessId: string, batchId: string
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 const transitions:Record<string,string[]>={PLANNED:["IN_PROGRESS","CANCELLED"],IN_PROGRESS:["COMPLETED","CANCELLED"],COMPLETED:[],CANCELLED:[]};
-export async function updateBatchStatus(businessId:string,id:string,status:string,completedQuantity?:number,includeEmployeeDetails = false) { if(!Object.hasOwn(transitions,status)) throw new Error("Invalid production status"); return withSerializableRetry(async tx=>{ const initial=await tx.productionBatch.findFirst({where:{id,businessId},select:{orderId:true}}); if(!initial) return null; await tx.$queryRaw`SELECT "id" FROM "CustomerOrder" WHERE "id" = ${initial.orderId} AND "businessId" = ${businessId} FOR UPDATE`; const b=await tx.productionBatch.findFirst({where:{id,businessId},include:{materialUsages:true}}); if(!b) return null; if(!transitions[b.status]?.includes(status)) throw new Error(`Cannot change production status from ${b.status} to ${status}`); const completed=completedQuantity??b.completedQuantity; if(!Number.isInteger(completed)||completed<0||completed>b.plannedQuantity) throw new Error("Completed quantity cannot exceed planned quantity"); if(status==="COMPLETED"&&completed<b.plannedQuantity) throw new Error(`Completed quantity must equal planned quantity before completing this batch (${completed} of ${b.plannedQuantity})`); if(status==="CANCELLED"){ const order=await tx.customerOrder.findFirst({where:{id:b.orderId,businessId},select:{status:true}}); if(order?.status==="IN_PRODUCTION"){const active=await tx.productionBatch.count({where:{businessId,orderId:b.orderId,status:{not:"CANCELLED"}}}); if(active<=1) throw new Error("An IN_PRODUCTION order must retain at least one active production batch");}} if(status==="COMPLETED"&&b.materialUsages.some(u=>!u.issuedQuantity.equals(u.consumedQuantity.add(u.returnedQuantity).add(u.wastedQuantity)))) throw new Error("Material usage must be reconciled before completing production"); return tx.productionBatch.update({where:{id},data:{status:status as never,completedQuantity:completed,...(status==="IN_PROGRESS"&&!b.startDate?{startDate:new Date()}:{}),...(status==="COMPLETED"?{completedAt:new Date()}:{} )},include:batchInclude(includeEmployeeDetails)}); }); }
-async function availableQty(tx:Tx,businessId:string,materialId:string) { const result=await tx.stockMovement.aggregate({where:{businessId,materialId},_sum:{quantity:true}}); return result._sum.quantity??new D(0); }
-export async function issueMaterial(businessId:string,batchId:string,input:{materialId:string;quantity:string;employeeId?:string;notes?:string}) { const quantity=decimal(input.quantity,"Quantity",3,false); return prisma.$transaction(async tx=>{ await tx.$queryRaw`SELECT "id" FROM "Material" WHERE "id" = ${input.materialId} FOR UPDATE`; const batch=await tx.productionBatch.findFirst({where:{id:batchId,businessId,status:{in:["PLANNED","IN_PROGRESS"]}}}); if(!batch) throw new Error("Production batch not found or not active"); const mat=await tx.material.findFirst({where:{id:input.materialId,businessId,isActive:true},select:{id:true}}); if(!mat) throw new Error("Material not found for this business"); if(input.employeeId&&!await tx.employee.findFirst({where:{id:input.employeeId,businessId,isActive:true},select:{id:true}})) throw new Error("Employee not found for this business"); if((await availableQty(tx,businessId,input.materialId)).lessThan(quantity)) throw new Error("Insufficient available stock"); const layers=await tx.materialCostLayer.findMany({where:{businessId,materialId:input.materialId,status:"OPEN",remainingQty:{gt:0}},orderBy:{createdAt:"asc"}}); let left=quantity; const allocations:{materialCostLayerId:string;allocatedQuantity:Prisma.Decimal;unitCostSnapshot:Prisma.Decimal}[]=[]; let cost=new D(0); for(const layer of layers){if(left.isZero())break; const take=Prisma.Decimal.min(left,layer.remainingQty); allocations.push({materialCostLayerId:layer.id,allocatedQuantity:take,unitCostSnapshot:layer.unitCost}); cost=cost.add(take.mul(layer.unitCost)); left=left.sub(take); await tx.materialCostLayer.update({where:{id:layer.id},data:{remainingQty:{decrement:take},...(layer.remainingQty.equals(take)?{status:"DEPLETED"}:{})}});} if(!left.isZero()) throw new Error("Insufficient cost-layer stock"); const unitCost=cost.div(quantity).toDecimalPlaces(2,Prisma.Decimal.ROUND_HALF_UP); const usage=await tx.productionMaterialUsage.create({data:{businessId,productionBatchId:batchId,materialId:input.materialId,issuedQuantity:quantity,consumedQuantity:new D(0),unitCostSnapshot:unitCost,totalCost:new D(0),...(input.employeeId?{employeeId:input.employeeId}:{}),...(input.notes?{notes:input.notes}:{}),costAllocations:{create:allocations.map(a=>({allocatedQuantity:a.allocatedQuantity,unitCostSnapshot:a.unitCostSnapshot,business:{connect:{id:businessId}},materialCostLayer:{connect:{id:a.materialCostLayerId}}}))}}}); await tx.stockMovement.create({data:{businessId,materialId:input.materialId,movementType:"PRODUCTION_ISSUE",quantity:quantity.negated(),referenceId:usage.id,referenceType:"PRODUCTION_USAGE"}}); return usage; },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable}); }
-export async function getUsage(businessId:string,batchId:string) { return prisma.productionMaterialUsage.findMany({where:{businessId,productionBatchId:batchId},include:{material:{include:{unit:true}},costAllocations:{include:{materialCostLayer:true}}},orderBy:{recordedAt:"asc"}}); }
-export async function reconcileUsage(businessId:string,batchId:string,usageId:string,input:{consumedQuantity:string;wastedQuantity:string;returnedQuantity:string;notes?:string}) { return prisma.$transaction(async tx=>{ await tx.$queryRaw`SELECT "id" FROM "ProductionBatch" WHERE "id" = ${batchId} FOR UPDATE`; await tx.$queryRaw`SELECT "id" FROM "ProductionMaterialUsage" WHERE "id" = ${usageId} AND "businessId" = ${businessId} AND "productionBatchId" = ${batchId} FOR UPDATE`; const usage=await tx.productionMaterialUsage.findFirst({where:{id:usageId,businessId,productionBatchId:batchId},include:{costAllocations:{orderBy:{createdAt:"asc"}}}}); if(!usage) throw new Error("Material usage not found"); for(const allocation of usage.costAllocations){await tx.$queryRaw`SELECT "id" FROM "MaterialCostAllocation" WHERE "id" = ${allocation.id} FOR UPDATE`;} const consumed=decimal(input.consumedQuantity,"Consumed quantity",3), wasted=decimal(input.wastedQuantity,"Wasted quantity",3), returned=decimal(input.returnedQuantity,"Returned quantity",3); if(!consumed.add(wasted).add(returned).equals(usage.issuedQuantity)) throw new Error("Issued quantity must equal consumed, returned, and wasted quantities"); const previous=usage.returnedQuantity; if(returned.lessThan(previous)) throw new Error("Returned quantity cannot be reduced"); const extra=returned.sub(previous); let toRestore=extra; for(const a of usage.costAllocations){if(toRestore.isZero())break; const capacity=a.allocatedQuantity.sub(a.returnedQuantity); const take=Prisma.Decimal.min(toRestore,capacity); if(take.greaterThan(0)){await tx.materialCostAllocation.update({where:{id:a.id},data:{returnedQuantity:{increment:take}}}); await tx.materialCostLayer.update({where:{id:a.materialCostLayerId},data:{remainingQty:{increment:take},status:"OPEN"}}); toRestore=toRestore.sub(take);}} if(!toRestore.isZero()) throw new Error("Return quantity exceeds issued quantity"); if(extra.greaterThan(0)) await tx.stockMovement.create({data:{businessId,materialId:usage.materialId,movementType:"PRODUCTION_RETURN",quantity:extra,referenceId:usage.id,referenceType:"PRODUCTION_USAGE"}}); const allocations=await tx.materialCostAllocation.findMany({where:{productionMaterialUsageId:usageId}}); let toCost=consumed.add(wasted); let cost=new D(0); for(const a of allocations){const allocationNet=a.allocatedQuantity.sub(a.returnedQuantity); const allocatedConsumed=Prisma.Decimal.min(toCost,allocationNet); cost=cost.add(allocatedConsumed.mul(a.unitCostSnapshot)); toCost=toCost.sub(allocatedConsumed); if(toCost.isZero())break;} if(!toCost.isZero()) throw new Error("Usage reconciliation exceeds allocated material quantity"); const recalculated=cost.toDecimalPlaces(2,Prisma.Decimal.ROUND_HALF_UP); const updated=await tx.productionMaterialUsage.update({where:{id:usageId},data:{consumedQuantity:consumed,wastedQuantity:wasted,returnedQuantity:returned,totalCost:recalculated,...(input.notes!==undefined?{notes:input.notes}:{})}}); await recalculateSheet(tx,businessId,batchId); return updated; }); }
+export async function updateBatchStatus(businessId:string,id:string,status:string,completedQuantity?:number,includeEmployeeDetails = false) { if(!Object.hasOwn(transitions,status)) throw new Error("Invalid production status"); return withSerializableRetry(async tx=>{ const initial=await tx.productionBatch.findFirst({where:{id,businessId},select:{orderId:true}}); if(!initial) return null; await tx.$queryRaw`SELECT "id" FROM "CustomerOrder" WHERE "id" = ${initial.orderId} AND "businessId" = ${businessId} FOR UPDATE`; await tx.$queryRaw`SELECT "id" FROM "ProductionBatch" WHERE "id" = ${id} AND "businessId" = ${businessId} FOR UPDATE`; const b=await tx.productionBatch.findFirst({where:{id,businessId},include:{materialUsages:true}}); if(!b) return null; if(!transitions[b.status]?.includes(status)) throw new Error(`Cannot change production status from ${b.status} to ${status}`); const completed=completedQuantity??b.completedQuantity; if(!Number.isInteger(completed)||completed<0||completed>b.plannedQuantity) throw new Error("Completed quantity cannot exceed planned quantity"); if(status==="COMPLETED"&&completed<b.plannedQuantity) throw new Error(`Completed quantity must equal planned quantity before completing this batch (${completed} of ${b.plannedQuantity})`); if(status==="CANCELLED"){ const order=await tx.customerOrder.findFirst({where:{id:b.orderId,businessId},select:{status:true}}); if(order?.status==="IN_PRODUCTION"){const active=await tx.productionBatch.count({where:{businessId,orderId:b.orderId,status:{not:"CANCELLED"}}}); if(active<=1) throw new Error("An IN_PRODUCTION order must retain at least one active production batch");}} if(status==="COMPLETED"&&b.materialUsages.some(u=>!u.issuedQuantity.equals(u.consumedQuantity.add(u.returnedQuantity).add(u.wastedQuantity)))) throw new Error("Material usage must be reconciled before completing production"); return tx.productionBatch.update({where:{id},data:{status:status as never,completedQuantity:completed,...(status==="IN_PROGRESS"&&!b.startDate?{startDate:new Date()}:{}),...(status==="COMPLETED"?{completedAt:new Date()}:{} )},include:batchInclude(includeEmployeeDetails)}); }); }
+type IssueInput = { materialId: string; quantity: string; idempotencyKey: string; employeeId?: string; notes?: string };
+const issueInclude = { material: { include: { unit: true } }, costAllocations: { include: { materialCostLayer: true } } } as const;
+
+function issueFingerprint(businessId: string, batchId: string, membershipId: string, input: IssueInput, quantity: Prisma.Decimal, notes: string | null): string {
+  return fingerprint({ version: 1, businessId, batchId, membershipId, materialId: input.materialId, quantity: quantity.toFixed(3), employeeId: input.employeeId ?? null, notes });
+}
+
+function assertReplayHash(stored: string | null, expected: string): void {
+  if (!stored || stored !== expected) throw new ProductionIdempotencyConflictError();
+}
+
+async function recoverIssue(businessId: string, key: string, hash: string) {
+  const issue = await prisma.productionMaterialUsage.findUnique({ where: { businessId_idempotencyKey: { businessId, idempotencyKey: key } }, include: issueInclude });
+  if (!issue) return null;
+  assertReplayHash(issue.requestHash, hash);
+  return { ...issue, _idempotentReplay: true };
+}
+
+export async function issueMaterial(businessId: string, batchId: string, issuingMembershipId: string, input: IssueInput) {
+  const quantity = decimal(input.quantity, "Quantity", 3, false);
+  const idempotencyKey = normalizedIdempotencyKey(input.idempotencyKey);
+  const notes = normalizedNote(input.notes);
+  const employeeId = input.employeeId?.trim() || undefined;
+  if (input.employeeId && !employeeId) throw new Error("Employee not found for this business");
+  const normalizedInput: IssueInput = { materialId: input.materialId, quantity: input.quantity, idempotencyKey, ...(employeeId ? { employeeId } : {}), ...(notes ? { notes } : {}) };
+  const hash = issueFingerprint(businessId, batchId, issuingMembershipId, normalizedInput, quantity, notes);
+  try {
+    return await runSerializableRetry(async tx => {
+      const previous = await tx.productionMaterialUsage.findUnique({ where: { businessId_idempotencyKey: { businessId, idempotencyKey } }, include: issueInclude });
+      if (previous) { assertReplayHash(previous.requestHash, hash); return { ...previous, _idempotentReplay: true }; }
+
+      await tx.$queryRaw`SELECT "id" FROM "ProductionBatch" WHERE "id" = ${batchId} AND "businessId" = ${businessId} FOR UPDATE`;
+      const batch = await tx.productionBatch.findFirst({ where: { id: batchId, businessId, status: { in: ["PLANNED", "IN_PROGRESS"] } }, select: { id: true } });
+      if (!batch) throw new Error("Production batch not found or not active");
+      await tx.$queryRaw`SELECT "id" FROM "Material" WHERE "id" = ${input.materialId} AND "businessId" = ${businessId} FOR UPDATE`;
+      const material = await tx.material.findFirst({ where: { id: input.materialId, businessId, isActive: true }, include: { unit: { select: { id: true, name: true, code: true, businessId: true } } } });
+      if (!material || material.unit.businessId !== businessId) throw new Error("Material not found for this business");
+      if (employeeId && !await tx.employee.findFirst({ where: { id: employeeId, businessId, isActive: true }, select: { id: true } })) throw new Error("Employee not found for this business");
+
+      const [movementAggregate, layerAggregate] = await Promise.all([
+        tx.stockMovement.aggregate({ where: { businessId, materialId: input.materialId }, _sum: { quantity: true } }),
+        tx.materialCostLayer.aggregate({ where: { businessId, materialId: input.materialId, status: "OPEN", remainingQty: { gt: 0 } }, _sum: { remainingQty: true } }),
+      ]);
+      const movementBalance = movementAggregate._sum.quantity ?? new D(0);
+      const fifoBalance = layerAggregate._sum.remainingQty ?? new D(0);
+      if (!movementBalance.equals(fifoBalance)) throw new InventoryDiscrepancyError(`Inventory discrepancy for material ${material.id}: movement balance differs from available FIFO stock`);
+      if (movementBalance.isNegative() || movementBalance.lessThan(quantity)) throw new Error("Insufficient available stock");
+
+      const layers = await tx.materialCostLayer.findMany({ where: { businessId, materialId: material.id, status: "OPEN", remainingQty: { gt: 0 } }, orderBy: [{ receivedAt: "asc" }, { createdAt: "asc" }, { id: "asc" }] });
+      let remaining = quantity;
+      let issuedValue = new D(0);
+      const allocations: Array<{ layerId: string; quantity: Prisma.Decimal; unitCost: Prisma.Decimal }> = [];
+      for (const layer of layers) {
+        if (remaining.isZero()) break;
+        const take = D.min(remaining, layer.remainingQty);
+        const changed = await tx.materialCostLayer.updateMany({ where: { id: layer.id, businessId, status: "OPEN", remainingQty: { gte: take } }, data: { remainingQty: { decrement: take }, ...(layer.remainingQty.equals(take) ? { status: "DEPLETED" } : {}) } });
+        if (changed.count !== 1) throw new ProductionConflictError("FIFO layer changed concurrently; retry the unchanged request");
+        allocations.push({ layerId: layer.id, quantity: take, unitCost: layer.unitCost });
+        issuedValue = issuedValue.add(take.mul(layer.unitCost));
+        remaining = remaining.sub(take);
+      }
+      if (!remaining.isZero()) throw new Error("Insufficient cost-layer stock");
+
+      const issueReference = await nextBusinessCode(tx, businessId, "PRODUCTION_MATERIAL_ISSUE", "ISS");
+      const unitCostSnapshot = issuedValue.div(quantity).toDecimalPlaces(2, D.ROUND_HALF_UP);
+      const issue = await tx.productionMaterialUsage.create({
+        data: {
+          businessId, productionBatchId: batchId, materialId: material.id, issuedQuantity: quantity,
+          consumedQuantity: new D(0), returnedQuantity: new D(0), wastedQuantity: new D(0),
+          unitCostSnapshot, totalCost: new D(0), issueReference, idempotencyKey, requestHash: hash,
+          issuedByMembershipId: issuingMembershipId, issuedAt: new Date(), unitNameSnapshot: material.unit.name,
+          unitCodeSnapshot: material.unit.code, issuedValue: issuedValue.toDecimalPlaces(2, D.ROUND_HALF_UP),
+          ...(employeeId ? { employeeId } : {}), ...(notes ? { notes } : {}),
+          costAllocations: { create: allocations.map(a => ({ allocatedQuantity: a.quantity, unitCostSnapshot: a.unitCost, business: { connect: { id: businessId } }, materialCostLayer: { connect: { id: a.layerId } } })) },
+        }, include: issueInclude,
+      });
+      await tx.stockMovement.create({ data: { businessId, materialId: material.id, movementType: "PRODUCTION_ISSUE", quantity: quantity.negated(), referenceId: issue.id, referenceType: "PRODUCTION_USAGE", unitCostSnapshot } });
+      return issue;
+    });
+  } catch (error) {
+    if (knownPrismaError(error, "P2002") || knownPrismaError(error, "P2034")) {
+      const recovered = await recoverIssue(businessId, idempotencyKey, hash);
+      if (recovered) return recovered;
+    }
+    throw error;
+  }
+}
+
+type ReconciliationInput = { consumedQuantity: string; returnedQuantity: string; wastedQuantity: string; idempotencyKey: string; notes?: string };
+type ReconciliationDeltas = { consumed: Prisma.Decimal; returned: Prisma.Decimal; wasted: Prisma.Decimal };
+type LockedUsage = Prisma.ProductionMaterialUsageGetPayload<{ include: { costAllocations: { orderBy: { createdAt: "asc"; id: "asc" } } } }>;
+
+async function lockUsageForReconciliation(tx: Tx, businessId: string, batchId: string, usageId: string): Promise<LockedUsage> {
+  await tx.$queryRaw`SELECT "id" FROM "ProductionBatch" WHERE "id" = ${batchId} AND "businessId" = ${businessId} FOR UPDATE`;
+  await tx.$queryRaw`SELECT "id" FROM "ProductionMaterialUsage" WHERE "id" = ${usageId} AND "businessId" = ${businessId} AND "productionBatchId" = ${batchId} FOR UPDATE`;
+  const issue = await tx.productionMaterialUsage.findFirst({ where: { id: usageId, businessId, productionBatchId: batchId }, include: { costAllocations: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } });
+  if (!issue) throw new Error("Material usage not found");
+  for (const allocation of issue.costAllocations) await tx.$queryRaw`SELECT "id" FROM "MaterialCostAllocation" WHERE "id" = ${allocation.id} FOR UPDATE`;
+  return issue;
+}
+
+function distribute(amount: Prisma.Decimal, allocations: LockedUsage["costAllocations"], remaining: Map<string, Prisma.Decimal>, field: "consumed" | "returned" | "wasted", eventRows: Map<string, { consumed: Prisma.Decimal; returned: Prisma.Decimal; wasted: Prisma.Decimal }>) {
+  let left = amount;
+  for (const allocation of allocations) {
+    if (left.isZero()) break;
+    const available = remaining.get(allocation.id) ?? new D(0);
+    const take = D.min(left, available);
+    if (!take.greaterThan(0)) continue;
+    remaining.set(allocation.id, available.sub(take));
+    const row = eventRows.get(allocation.id) ?? { consumed: new D(0), returned: new D(0), wasted: new D(0) };
+    row[field] = row[field].add(take);
+    eventRows.set(allocation.id, row);
+    left = left.sub(take);
+  }
+  if (!left.isZero()) throw new Error("Reconciliation quantity exceeds the remaining FIFO allocation quantity");
+}
+
+async function applyReconciliationEvent(tx: Tx, args: {
+  businessId: string; batchId: string; usageId: string; actorMembershipId: string;
+  idempotencyKey: string; requestHash: string; notes: string | null; deltas: ReconciliationDeltas;
+}, lockedIssue?: LockedUsage) {
+  const issue = lockedIssue ?? await lockUsageForReconciliation(tx, args.businessId, args.batchId, args.usageId);
+  const prior = await tx.productionMaterialReconciliationEvent.findMany({ where: { businessId: args.businessId, productionMaterialUsageId: args.usageId }, include: { costAllocations: true } });
+  const eventTotals = { consumed: new D(0), returned: new D(0), wasted: new D(0) };
+  let priorEventRecognizedValue = new D(0);
+  const eventByAllocation = new Map<string, { consumed: Prisma.Decimal; returned: Prisma.Decimal; wasted: Prisma.Decimal }>();
+  for (const event of prior) {
+    const allocationTotals = { consumed: new D(0), returned: new D(0), wasted: new D(0) };
+    for (const row of event.costAllocations) {
+      allocationTotals.consumed = allocationTotals.consumed.add(row.consumedQuantity);
+      allocationTotals.returned = allocationTotals.returned.add(row.returnedQuantity);
+      allocationTotals.wasted = allocationTotals.wasted.add(row.wastedQuantity);
+      const current = eventByAllocation.get(row.materialCostAllocationId) ?? { consumed: new D(0), returned: new D(0), wasted: new D(0) };
+      current.consumed = current.consumed.add(row.consumedQuantity);
+      current.returned = current.returned.add(row.returnedQuantity);
+      current.wasted = current.wasted.add(row.wastedQuantity);
+      eventByAllocation.set(row.materialCostAllocationId, current);
+      const allocation = issue.costAllocations.find(candidate => candidate.id === row.materialCostAllocationId);
+      if (!allocation) throw new ProductionConflictError("Reconciliation event references an allocation outside its issue");
+      if (!row.unitCostSnapshot.equals(allocation.unitCostSnapshot)) throw new ProductionConflictError("Reconciliation event cost snapshot differs from the original FIFO allocation");
+      priorEventRecognizedValue = priorEventRecognizedValue
+        .add(row.consumedQuantity.mul(row.unitCostSnapshot))
+        .add(row.wastedQuantity.mul(row.unitCostSnapshot));
+    }
+    if (!allocationTotals.consumed.equals(event.consumedQuantity) || !allocationTotals.returned.equals(event.returnedQuantity) || !allocationTotals.wasted.equals(event.wastedQuantity)) throw new ProductionConflictError("Existing reconciliation allocation history is inconsistent");
+    eventTotals.consumed = eventTotals.consumed.add(event.consumedQuantity);
+    eventTotals.returned = eventTotals.returned.add(event.returnedQuantity);
+    eventTotals.wasted = eventTotals.wasted.add(event.wastedQuantity);
+  }
+
+  const legacyConsumed = issue.consumedQuantity.sub(eventTotals.consumed);
+  const legacyReturned = issue.returnedQuantity.sub(eventTotals.returned);
+  const legacyWasted = issue.wastedQuantity.sub(eventTotals.wasted);
+  if ([legacyConsumed, legacyReturned, legacyWasted].some(value => value.isNegative())) throw new ProductionConflictError("Existing reconciliation totals are inconsistent");
+
+  const remaining = new Map<string, Prisma.Decimal>();
+  let legacyReturnedByAllocations = new D(0);
+  for (const allocation of issue.costAllocations) {
+    const recorded = eventByAllocation.get(allocation.id) ?? { consumed: new D(0), returned: new D(0), wasted: new D(0) };
+    const legacyReturn = allocation.returnedQuantity.sub(recorded.returned);
+    if (legacyReturn.isNegative()) throw new ProductionConflictError("Existing FIFO return allocation history is inconsistent");
+    legacyReturnedByAllocations = legacyReturnedByAllocations.add(legacyReturn);
+    remaining.set(allocation.id, allocation.allocatedQuantity.sub(legacyReturn));
+  }
+  if (!legacyReturnedByAllocations.equals(legacyReturned)) throw new ProductionConflictError("Existing FIFO return totals do not match the issue history");
+  const legacyRows = new Map<string, { consumed: Prisma.Decimal; returned: Prisma.Decimal; wasted: Prisma.Decimal }>();
+  distribute(legacyConsumed, issue.costAllocations, remaining, "consumed", legacyRows);
+  distribute(legacyWasted, issue.costAllocations, remaining, "wasted", legacyRows);
+  for (const allocation of issue.costAllocations) {
+    const priorEvent = eventByAllocation.get(allocation.id) ?? { consumed: new D(0), returned: new D(0), wasted: new D(0) };
+    const used = priorEvent.consumed.add(priorEvent.returned).add(priorEvent.wasted);
+    const capacity = remaining.get(allocation.id) ?? new D(0);
+    if (used.greaterThan(capacity)) throw new ProductionConflictError("Existing reconciliation exceeds a FIFO allocation");
+    remaining.set(allocation.id, capacity.sub(used));
+  }
+
+  const cumulative = issue.consumedQuantity.add(args.deltas.consumed)
+    .add(issue.returnedQuantity).add(args.deltas.returned)
+    .add(issue.wastedQuantity).add(args.deltas.wasted);
+  if (cumulative.greaterThan(issue.issuedQuantity)) throw new Error("Cumulative reconciliation cannot exceed the issued quantity");
+  if (cumulative.isNegative()) throw new Error("Reconciliation quantities must be non-negative");
+
+  const eventRows = new Map<string, { consumed: Prisma.Decimal; returned: Prisma.Decimal; wasted: Prisma.Decimal }>();
+  distribute(args.deltas.consumed, issue.costAllocations, remaining, "consumed", eventRows);
+  distribute(args.deltas.returned, issue.costAllocations, remaining, "returned", eventRows);
+  distribute(args.deltas.wasted, issue.costAllocations, remaining, "wasted", eventRows);
+
+  const event = await tx.productionMaterialReconciliationEvent.create({ data: {
+    businessId: args.businessId, productionMaterialUsageId: args.usageId, actorMembershipId: args.actorMembershipId,
+    idempotencyKey: args.idempotencyKey, requestHash: args.requestHash,
+    consumedQuantity: args.deltas.consumed, returnedQuantity: args.deltas.returned,
+    wastedQuantity: args.deltas.wasted, notes: args.notes,
+  } });
+  const allocatedRows = issue.costAllocations.flatMap(allocation => {
+    const quantities = eventRows.get(allocation.id);
+    if (!quantities) return [];
+    return [{ businessId: args.businessId, productionMaterialUsageId: args.usageId, reconciliationEventId: event.id,
+      materialCostAllocationId: allocation.id, consumedQuantity: quantities.consumed, returnedQuantity: quantities.returned,
+      wastedQuantity: quantities.wasted, unitCostSnapshot: allocation.unitCostSnapshot }];
+  });
+  if (allocatedRows.length) await tx.productionMaterialReconciliationAllocation.createMany({ data: allocatedRows });
+
+  let returnedValue = new D(0);
+  for (const allocation of issue.costAllocations) {
+    const quantity = eventRows.get(allocation.id)?.returned ?? new D(0);
+    if (quantity.isZero()) continue;
+    await tx.$queryRaw`SELECT "id" FROM "MaterialCostLayer" WHERE "id" = ${allocation.materialCostLayerId} AND "businessId" = ${args.businessId} FOR UPDATE`;
+    await tx.materialCostAllocation.update({ where: { id: allocation.id }, data: { returnedQuantity: { increment: quantity } } });
+    const changedLayer = await tx.materialCostLayer.updateMany({ where: { id: allocation.materialCostLayerId, businessId: args.businessId }, data: { remainingQty: { increment: quantity }, status: "OPEN" } });
+    if (changedLayer.count !== 1) throw new ProductionConflictError("Original FIFO layer for returned material is unavailable");
+    returnedValue = returnedValue.add(quantity.mul(allocation.unitCostSnapshot));
+  }
+  if (args.deltas.returned.greaterThan(0)) await tx.stockMovement.create({ data: {
+    businessId: args.businessId, materialId: issue.materialId, movementType: "PRODUCTION_RETURN",
+    quantity: args.deltas.returned, referenceId: event.id, referenceType: "PRODUCTION_RECONCILIATION_EVENT",
+  } });
+
+  const costFor = (field: "consumed" | "wasted") => [...eventRows.entries()].reduce((sum, [allocationId, quantities]) => {
+    const allocation = issue.costAllocations.find(row => row.id === allocationId)!;
+    return sum.add(quantities[field].mul(allocation.unitCostSnapshot));
+  }, new D(0));
+  const recognizedDelta = costFor("consumed").add(costFor("wasted"));
+  const legacyRecognizedValue = issue.totalCost.sub(priorEventRecognizedValue.toDecimalPlaces(2, D.ROUND_HALF_UP));
+  if (legacyRecognizedValue.isNegative()) throw new ProductionConflictError("Existing production material cost is inconsistent with reconciliation history");
+  const totalCost = legacyRecognizedValue.add(priorEventRecognizedValue).add(recognizedDelta).toDecimalPlaces(2, D.ROUND_HALF_UP);
+  const updatedIssue = await tx.productionMaterialUsage.update({ where: { id: issue.id }, data: {
+    consumedQuantity: { increment: args.deltas.consumed }, returnedQuantity: { increment: args.deltas.returned },
+    wastedQuantity: { increment: args.deltas.wasted }, totalCost,
+  } });
+  await recalculateSheet(tx, args.businessId, args.batchId);
+  const savedEvent = await tx.productionMaterialReconciliationEvent.findUnique({ where: { id: event.id }, include: { costAllocations: true } });
+  return { issue: updatedIssue, event: savedEvent, replayed: false, returnedValue: returnedValue.toDecimalPlaces(2, D.ROUND_HALF_UP).toFixed(2) };
+}
+
+export async function recordReconciliationEvent(businessId: string, batchId: string, usageId: string, actorMembershipId: string, input: ReconciliationInput) {
+  const idempotencyKey = normalizedIdempotencyKey(input.idempotencyKey);
+  const consumed = decimal(input.consumedQuantity, "Consumed quantity", 3);
+  const returned = decimal(input.returnedQuantity, "Returned quantity", 3);
+  const wasted = decimal(input.wastedQuantity, "Wasted quantity", 3);
+  if (consumed.add(returned).add(wasted).isZero()) throw new Error("At least one reconciliation quantity must be positive");
+  const notes = normalizedNote(input.notes);
+  const hash = fingerprint({ version: 1, businessId, batchId, usageId, actorMembershipId, consumed: consumed.toFixed(3), returned: returned.toFixed(3), wasted: wasted.toFixed(3), notes });
+  try {
+    return await runSerializableRetry(async tx => {
+      const issue = await lockUsageForReconciliation(tx, businessId, batchId, usageId);
+      const existing = await tx.productionMaterialReconciliationEvent.findUnique({ where: { businessId_idempotencyKey: { businessId, idempotencyKey } }, include: { costAllocations: true } });
+      if (existing) {
+        assertReplayHash(existing.requestHash, hash);
+        return { issue, event: existing, replayed: true, returnedValue: "0.00" };
+      }
+      return applyReconciliationEvent(tx, { businessId, batchId, usageId, actorMembershipId, idempotencyKey, requestHash: hash, notes, deltas: { consumed, returned, wasted } }, issue);
+    });
+  } catch (error) {
+    if (knownPrismaError(error, "P2002") || knownPrismaError(error, "P2034")) {
+      const existing = await prisma.productionMaterialReconciliationEvent.findUnique({ where: { businessId_idempotencyKey: { businessId, idempotencyKey } }, include: { costAllocations: true } });
+      if (existing) { assertReplayHash(existing.requestHash, hash); return { issue: await prisma.productionMaterialUsage.findFirst({ where: { id: usageId, businessId, productionBatchId: batchId } }), event: existing, replayed: true, returnedValue: "0.00" }; }
+    }
+    throw error;
+  }
+}
+
+/** Compatibility adapter for the existing PATCH contract, whose quantities are cumulative totals. */
+export async function reconcileUsage(businessId: string, batchId: string, usageId: string, actorMembershipId: string, input: { consumedQuantity: string; wastedQuantity: string; returnedQuantity: string; notes?: string }) {
+  const consumedTarget = decimal(input.consumedQuantity, "Consumed quantity", 3);
+  const returnedTarget = decimal(input.returnedQuantity, "Returned quantity", 3);
+  const wastedTarget = decimal(input.wastedQuantity, "Wasted quantity", 3);
+  const notes = normalizedNote(input.notes);
+  const requestHash = fingerprint({ version: 1, compatibility: "cumulative-target", businessId, batchId, usageId, actorMembershipId, consumed: consumedTarget.toFixed(3), returned: returnedTarget.toFixed(3), wasted: wastedTarget.toFixed(3), notes });
+  const idempotencyKey = `legacy-${requestHash}`;
+  return runSerializableRetry(async tx => {
+    const issue = await lockUsageForReconciliation(tx, businessId, batchId, usageId);
+    const existing = await tx.productionMaterialReconciliationEvent.findUnique({ where: { businessId_idempotencyKey: { businessId, idempotencyKey } }, include: { costAllocations: true } });
+    if (existing) { assertReplayHash(existing.requestHash, requestHash); return { issue, event: existing, replayed: true, returnedValue: "0.00" }; }
+    if (consumedTarget.lessThan(issue.consumedQuantity) || returnedTarget.lessThan(issue.returnedQuantity) || wastedTarget.lessThan(issue.wastedQuantity)) throw new Error("Cumulative reconciliation totals cannot be reduced");
+    if (consumedTarget.add(returnedTarget).add(wastedTarget).greaterThan(issue.issuedQuantity)) throw new Error("Cumulative reconciliation cannot exceed the issued quantity");
+    const deltas = { consumed: consumedTarget.sub(issue.consumedQuantity), returned: returnedTarget.sub(issue.returnedQuantity), wasted: wastedTarget.sub(issue.wastedQuantity) };
+    if (deltas.consumed.add(deltas.returned).add(deltas.wasted).isZero()) return { issue, event: null, replayed: true, returnedValue: "0.00" };
+    return applyReconciliationEvent(tx, { businessId, batchId, usageId, actorMembershipId, idempotencyKey, requestHash, notes, deltas }, issue);
+  });
+}
+
+export async function getUsage(businessId:string,batchId:string) {
+  const rows = await prisma.productionMaterialUsage.findMany({ where: { businessId, productionBatchId: batchId }, include: {
+    material: { include: { unit: true } }, employee: { select: { id: true, fullName: true, employeeCode: true, jobTitle: true, isActive: true } },
+    issuedBy: { select: { user: { select: { fullName: true } } } },
+    costAllocations: { include: { materialCostLayer: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+    reconciliationEvents: { include: { actor: { select: { user: { select: { fullName: true } } } }, costAllocations: { orderBy: { id: "asc" } } }, orderBy: [{ recordedAt: "asc" }, { id: "asc" }] },
+  }, orderBy: [{ recordedAt: "asc" }, { id: "asc" }] });
+  return rows.map(issue => {
+    const componentValues = { consumed: new D(0), returned: new D(0), wasted: new D(0) };
+    for (const event of issue.reconciliationEvents) for (const row of event.costAllocations) {
+      componentValues.consumed = componentValues.consumed.add(row.consumedQuantity.mul(row.unitCostSnapshot));
+      componentValues.returned = componentValues.returned.add(row.returnedQuantity.mul(row.unitCostSnapshot));
+      componentValues.wasted = componentValues.wasted.add(row.wastedQuantity.mul(row.unitCostSnapshot));
+    }
+    const returnedValue = issue.costAllocations.reduce((sum, allocation) => sum.add(allocation.returnedQuantity.mul(allocation.unitCostSnapshot)), new D(0));
+    const unreconciled = issue.issuedQuantity.sub(issue.consumedQuantity).sub(issue.returnedQuantity).sub(issue.wastedQuantity);
+    const heldValue = issue.issuedValue && !unreconciled.isNegative()
+      ? issue.issuedValue.sub(componentValues.consumed).sub(returnedValue).sub(componentValues.wasted).toDecimalPlaces(2, D.ROUND_HALF_UP)
+      : null;
+    return {
+      ...issue,
+      issuedAt: issue.issuedAt ?? issue.recordedAt,
+      isLegacyIssue: issue.issueReference === null,
+      issuedByName: issue.issuedBy?.user.fullName ?? null,
+      costBreakdownStatus: issue.issueReference === null ? "LEGACY_AGGREGATE" : "EVENT_RECONCILED",
+      consumedValue: issue.issueReference === null ? null : componentValues.consumed.toDecimalPlaces(2, D.ROUND_HALF_UP).toFixed(2),
+      returnedValue: issue.issueReference === null ? null : returnedValue.toDecimalPlaces(2, D.ROUND_HALF_UP).toFixed(2),
+      wastedValue: issue.issueReference === null ? null : componentValues.wasted.toDecimalPlaces(2, D.ROUND_HALF_UP).toFixed(2),
+      heldValue: issue.issueReference === null ? null : heldValue?.toFixed(2) ?? null,
+      reconciliationEvents: issue.reconciliationEvents.map(event => ({
+        id: event.id, consumedQuantity: event.consumedQuantity.toFixed(3), returnedQuantity: event.returnedQuantity.toFixed(3),
+        wastedQuantity: event.wastedQuantity.toFixed(3), notes: event.notes, recordedAt: event.recordedAt,
+        actorName: event.actor.user.fullName,
+        consumedValue: event.costAllocations.reduce((sum, row) => sum.add(row.consumedQuantity.mul(row.unitCostSnapshot)), new D(0)).toDecimalPlaces(2, D.ROUND_HALF_UP).toFixed(2),
+        returnedValue: event.costAllocations.reduce((sum, row) => sum.add(row.returnedQuantity.mul(row.unitCostSnapshot)), new D(0)).toDecimalPlaces(2, D.ROUND_HALF_UP).toFixed(2),
+        wastedValue: event.costAllocations.reduce((sum, row) => sum.add(row.wastedQuantity.mul(row.unitCostSnapshot)), new D(0)).toDecimalPlaces(2, D.ROUND_HALF_UP).toFixed(2),
+        costAllocations: event.costAllocations.map(row => ({ id: row.id, materialCostAllocationId: row.materialCostAllocationId,
+          consumedQuantity: row.consumedQuantity.toFixed(3), returnedQuantity: row.returnedQuantity.toFixed(3),
+          wastedQuantity: row.wastedQuantity.toFixed(3), unitCostSnapshot: row.unitCostSnapshot.toFixed(2) })),
+      })),
+    };
+  });
+}
 async function recalculateSheet(tx:Tx,businessId:string,batchId:string) { const usages=await tx.productionMaterialUsage.findMany({where:{businessId,productionBatchId:batchId}}); const material=usages.reduce((n,u)=>n.add(u.totalCost),new D(0)).toDecimalPlaces(2); const old=await tx.productionCostSheet.findUnique({where:{productionBatchId:batchId}}); if(old){ const total=material.add(old.laborCost).add(old.otherDirectCost).toDecimalPlaces(2); const unit=old.costedQuantity?total.div(old.costedQuantity).toDecimalPlaces(2,Prisma.Decimal.ROUND_HALF_UP):new D(0); await tx.productionCostSheet.update({where:{productionBatchId:batchId},data:{materialCost:material,totalDirectCost:total,breakEvenUnitPrice:unit,suggestedUnitPrice:unit.mul(new D(1).add(old.markupPercent.div(100))).toDecimalPlaces(2,Prisma.Decimal.ROUND_HALF_UP)}}); } }
 export async function getCostSheet(businessId:string,batchId:string) { return prisma.productionCostSheet.findFirst({where:{businessId,productionBatchId:batchId}}); }
 export async function calculateCost(businessId:string,batchId:string) { return prisma.$transaction(async tx=>{const batch=await tx.productionBatch.findFirst({where:{id:batchId,businessId}});if(!batch)return null;const old=await tx.productionCostSheet.findUnique({where:{productionBatchId:batchId}});if(!old)throw new Error("A cost sheet must be saved before calculation");const usages=await tx.productionMaterialUsage.findMany({where:{businessId,productionBatchId:batchId}});const material=usages.reduce((n,u)=>n.add(u.totalCost),new D(0)).toDecimalPlaces(2);const total=material.add(old.laborCost).add(old.otherDirectCost).toDecimalPlaces(2);const unit=total.div(old.costedQuantity).toDecimalPlaces(2,Prisma.Decimal.ROUND_HALF_UP);return tx.productionCostSheet.update({where:{productionBatchId:batchId},data:{materialCost:material,totalDirectCost:total,breakEvenUnitPrice:unit,suggestedUnitPrice:unit.mul(new D(1).add(old.markupPercent.div(100))).toDecimalPlaces(2,Prisma.Decimal.ROUND_HALF_UP),calculatedAt:new Date()}});},{isolationLevel:Prisma.TransactionIsolationLevel.Serializable}); }

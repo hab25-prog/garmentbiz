@@ -20,6 +20,7 @@ function fixedMoney(value: Prisma.Decimal): string {
 }
 
 function isUsageReconciled(usage: {
+  issueReference?: string | null;
   issuedQuantity: Prisma.Decimal;
   consumedQuantity: Prisma.Decimal;
   returnedQuantity: Prisma.Decimal;
@@ -53,6 +54,7 @@ async function aggregateFinancialRange(businessId: string, bounds: FinancialRang
     expenseGroups,
     eligibleInvoices,
     productionUsages,
+    productionEvents,
   ] = await Promise.all([
     prisma.invoice.aggregate({
       where: { businessId, status: { in: [...invoiceStatuses] }, issueDate: range },
@@ -111,13 +113,25 @@ async function aggregateFinancialRange(businessId: string, bounds: FinancialRang
         productionBatch: { is: { businessId, status: { not: "CANCELLED" } } },
       },
       select: {
+        issueReference: true,
         issuedQuantity: true,
         consumedQuantity: true,
         returnedQuantity: true,
         wastedQuantity: true,
         totalCost: true,
+        reconciliationEvents: {
+          select: { costAllocations: { select: { consumedQuantity: true, wastedQuantity: true, unitCostSnapshot: true } } },
+        },
         productionBatch: { select: { id: true, status: true } },
       },
+    }),
+    prisma.productionMaterialReconciliationEvent.findMany({
+      where: {
+        businessId,
+        recordedAt: range,
+        issue: { is: { businessId, productionBatch: { is: { businessId, status: { not: "CANCELLED" } } } } },
+      },
+      select: { costAllocations: { select: { consumedQuantity: true, wastedQuantity: true, unitCostSnapshot: true } } },
     }),
   ]);
 
@@ -180,7 +194,11 @@ async function aggregateFinancialRange(businessId: string, bounds: FinancialRang
     new D(0),
   );
 
-  let reconciledProductionMaterialCost = new D(0);
+  let reconciledProductionMaterialCost = productionEvents.reduce((total, event) => total.add(
+    event.costAllocations.reduce((eventTotal, allocation) => eventTotal.add(
+      allocation.consumedQuantity.add(allocation.wastedQuantity).mul(allocation.unitCostSnapshot),
+    ), new D(0)),
+  ), new D(0));
   let reconciledUsageCount = 0;
   let unreconciledUsageCount = 0;
   const activeProductionBatchIds = new Set<string>();
@@ -188,12 +206,26 @@ async function aggregateFinancialRange(businessId: string, bounds: FinancialRang
     if (usage.productionBatch.status === "PLANNED" || usage.productionBatch.status === "IN_PROGRESS") {
       activeProductionBatchIds.add(usage.productionBatch.id);
     }
-    if (!isUsageReconciled(usage)) {
-      unreconciledUsageCount += 1;
-      continue;
+    const isReconciled = isUsageReconciled(usage);
+    if (isReconciled) reconciledUsageCount += 1;
+    else unreconciledUsageCount += 1;
+
+    if (usage.issueReference) continue;
+    const usageEvents = usage.reconciliationEvents ?? [];
+    if (usageEvents.length > 0) {
+      const eventRecognizedValue = usageEvents.reduce((sum, event) => sum.add(
+        event.costAllocations.reduce((eventTotal, allocation) => eventTotal.add(
+          allocation.consumedQuantity.add(allocation.wastedQuantity).mul(allocation.unitCostSnapshot),
+        ), new D(0)),
+      ), new D(0)).toDecimalPlaces(2, D.ROUND_HALF_UP);
+      // Preserve any pre-event legacy aggregate on its original issue date.
+      reconciledProductionMaterialCost = reconciledProductionMaterialCost.add(
+        Prisma.Decimal.max(new D(0), usage.totalCost.sub(eventRecognizedValue)),
+      );
+    } else if (isReconciled) {
+      // Legacy rows with no event history retain the prior issue-date policy.
+      reconciledProductionMaterialCost = reconciledProductionMaterialCost.add(usage.totalCost);
     }
-    reconciledUsageCount += 1;
-    reconciledProductionMaterialCost = reconciledProductionMaterialCost.add(usage.totalCost);
   }
   const activeProductionBatchCount = activeProductionBatchIds.size;
   const outstandingIsComplete =
@@ -263,6 +295,7 @@ async function aggregateFinancialRange(businessId: string, bounds: FinancialRang
       "Material purchases are acquisitions, not supplier cash payments, and are separate from operating expenses and production consumption.",
       "These figures are not profit and do not include complete labor, overhead allocation, tax, supplier payment, or refund accounting.",
       "Expense totals use current expense values by expenseDate; audit history is not a historical financial snapshot.",
+      "Event-backed production material consumption and waste are recognized in the reconciliation event period. Legacy aggregate costs without event history retain issue-date attribution.",
     ],
   };
 }

@@ -96,6 +96,10 @@ test("financial summary separates period totals from current balance snapshots a
         productionBatch: { id: "batch-1", status: "IN_PROGRESS" },
       }];
     }) as never),
+    stubMethod(prisma.productionMaterialReconciliationEvent, "findMany", (async (args: unknown) => {
+      checked(args);
+      return [];
+    }) as never),
   ];
   t.after(() => restore.reverse().forEach((undo) => undo()));
 
@@ -183,32 +187,70 @@ test("received material purchase report uses receivedAt fallback and does not la
   assert.match(report.source, /Not supplier payments or operating expenses/);
 });
 
-test("production costs use reconciled usage totals only and count distinct active batches", async (t) => {
+test("production costs separate recognized event costs, legacy costs, returns, and held value", async (t) => {
   let call = 0;
   const restore = stubMethod(prisma, "$queryRaw", (async (...args: unknown[]) => {
     const sql = (args[0] as TemplateStringsArray).join(" ");
     assert.equal(args[1], "business-a");
-    assert.match(sql, /"ProductionMaterialUsage"/);
-    assert.match(sql, /'CANCELLED'::"ProductionStatus"/);
-    assert.match(sql, /"businessId"/);
-    assert.doesNotMatch(sql, /ProductionCostSheet/);
     call++;
-    if (call === 1) return [{ month: "2026-11", actualCost: new D("10.01"), unreconciledCost: new D("8.20"), reconciledCount: 1n, unreconciledCount: 1n, activeBatchCount: 1n }];
-    if (call === 2) return [{ orderId: "order-1", orderNo: "ORD-1", actualCost: new D("10.01"), unreconciledCost: new D("8.20"), reconciledCount: 1n, unreconciledCount: 1n, activeBatchCount: 1n }];
+    if (call === 1) {
+     assert.match(sql, /"ProductionMaterialUsage"/);
+     assert.match(sql, /"ProductionMaterialReconciliationEvent"/);
+     assert.match(sql, /e\."recordedAt"/);
+     assert.match(sql, /GROUPING SETS/);
+     assert.match(sql, /'CANCELLED'::"ProductionStatus"/);
+     assert.match(sql, /"businessId"/);
+     assert.doesNotMatch(sql, /ProductionCostSheet/);
+     return [
+      { month: "2026-11", orderGroup: 0, consumptionCost: new D("10.01"), wasteCost: new D("2.00"), legacyCost: new D("3.00"), returnedValue: new D("1.50"), heldValue: new D("8.20"), unavailableHeldCount: 0, reconciledCount: 1n, unreconciledCount: 1n, activeBatchCount: 1n },
+      { orderId: "order-1", orderNo: "ORD-1", orderGroup: 1, consumptionCost: new D("10.01"), wasteCost: new D("2.00"), legacyCost: new D("3.00"), returnedValue: new D("1.50"), heldValue: new D("8.20"), unavailableHeldCount: 0, reconciledCount: 1n, unreconciledCount: 1n, activeBatchCount: 1n },
+     ];
+    }
     // The same batch appears in more than one monthly bucket. Overall distinct count
     // must come from the range-wide aggregate rather than adding monthly counts.
     return [{ activeBatchCount: 2n }];
   }) as never);
   t.after(restore);
   const report = await getProductionMaterialCostsReport("business-a", range());
-  assert.equal(call, 3);
-  assert.equal(report.reconciledActualETB, "10.01");
+  assert.equal(call, 2);
+  assert.equal(report.reconciledActualETB, "15.01");
+  assert.equal(report.recognizedConsumptionCostETB, "10.01");
+  assert.equal(report.recognizedWasteCostETB, "2.00");
+  assert.equal(report.legacyReconciledCostETB, "3.00");
+  assert.equal(report.returnedInventoryValueETB, "1.50");
+  assert.equal(report.heldMaterialValueETB, "8.20");
   assert.equal(report.unreconciledUsageCostETB, "8.20");
   assert.equal(report.reconciledUsageCount, 1);
   assert.equal(report.unreconciledUsageCount, 1);
   assert.equal(report.activeBatchCountWithUsage, 2);
   assert.equal(report.isProvisional, true);
   assert.equal(report.byOrder[0]?.orderNumber, "ORD-1");
+  assert.equal(report.byOrder[0]?.heldMaterialValueETB, "8.20");
+  assert.match(report.source, /not recognized cost/i);
+});
+
+test("January report attributes December issue cost to January reconciliation date", async (t) => {
+  let call = 0;
+  const restore = stubMethod(prisma, "$queryRaw", (async (...args: unknown[]) => {
+    const sql = (args[0] as TemplateStringsArray).join(" ");
+    call++;
+    if (call === 1) {
+      assert.match(sql, /e\."recordedAt"/);
+      assert.match(sql, /u\."recordedAt"/);
+      return [
+      { month: "2027-01", orderGroup: 0, consumptionCost: new D("200.00"), wasteCost: new D(0), legacyCost: new D(0), returnedValue: new D(0), heldValue: new D(0), unavailableHeldCount: 0, reconciledCount: 0n, unreconciledCount: 0n, activeBatchCount: 0n },
+      { orderId: "order-1", orderNo: "ORD-1", orderGroup: 1, consumptionCost: new D("200.00"), wasteCost: new D(0), legacyCost: new D(0), returnedValue: new D(0), heldValue: new D(0), unavailableHeldCount: 0, reconciledCount: 0n, unreconciledCount: 0n, activeBatchCount: 0n },
+      ];
+    }
+    return [{ activeBatchCount: 0n }];
+  }) as never);
+  t.after(restore);
+  const january = parseReportDateRange("2027-01-01", "2027-01-31");
+  const report = await getProductionMaterialCostsReport("business-a", january);
+  assert.equal(report.reconciledActualETB, "200.00");
+  assert.equal(report.months[0]?.month, "2027-01");
+  assert.equal(report.months[0]?.recognizedConsumptionCostETB, "200.00");
+  assert.equal(report.months[0]?.legacyReconciledCostETB, "0.00");
 });
 
 test("inventory valuation calculates remaining FIFO value with Decimal and detects quantity discrepancies", async (t) => {

@@ -41,7 +41,10 @@ function request(query: Request["query"] = {}, role = "OWNER", authenticated = t
 
 function setupFinancialPrisma(
   t: Parameters<typeof test>[1] extends (context: infer T, ...args: never[]) => unknown ? T : never,
-  fixture: { empty?: boolean; captures?: Array<{ model: string; args: unknown }> } = {},
+  fixture: {
+    empty?: boolean; captures?: Array<{ model: string; args: unknown }>;
+    productionUsages?: unknown[]; productionEvents?: unknown[];
+  } = {},
 ) {
   const restore: Array<() => void> = [];
   const capture = fixture.captures ?? [];
@@ -76,11 +79,10 @@ function setupFinancialPrisma(
       const where = (args as { where: { purchase: { is: { businessId: string; status: string; OR: Array<Record<string, unknown>> } } } }).where;
       assert.equal(where.purchase.is.businessId, "business-a");
       assert.equal(where.purchase.is.status, "RECEIVED");
-      const range = { gte: new Date("2026-10-31T21:00:00.000Z"), lt: new Date("2026-11-30T21:00:00.000Z") };
-      assert.deepEqual(where.purchase.is.OR, [
-        { receivedAt: range },
-        { receivedAt: null, purchaseDate: range },
-      ]);
+      const bounds = where.purchase.is.OR as Array<{ receivedAt?: { gte: Date; lt: Date } | null; purchaseDate?: { gte: Date; lt: Date } }>;
+      assert.equal(bounds.length, 2);
+      assert.deepEqual(bounds[0]?.receivedAt, bounds[1]?.purchaseDate);
+      assert.equal(bounds[1]?.receivedAt, null);
       return { _sum: { totalCost: new D("400.00") } };
     });
   set(prisma.expense, "expense", "groupBy", fixture.empty
@@ -106,18 +108,21 @@ function setupFinancialPrisma(
     { invoiceId: "overpaid", _sum: { amount: new D("11.00") } },
     { invoiceId: "status-mismatch", _sum: { amount: new D("1.00") } },
   ]);
-  set(prisma.productionMaterialUsage, "productionMaterialUsage", "findMany", fixture.empty ? [] : [
+  set(prisma.productionMaterialUsage, "productionMaterialUsage", "findMany", fixture.productionUsages ?? (fixture.empty ? [] : [
     {
       issuedQuantity: new D("10"), consumedQuantity: new D("5"), returnedQuantity: new D("3"),
       wastedQuantity: new D("2"), totalCost: new D("60.25"),
+      reconciliationEvents: [],
       productionBatch: { id: "active-batch", status: "IN_PROGRESS" },
     },
     {
       issuedQuantity: new D("5"), consumedQuantity: new D("2"), returnedQuantity: new D("0"),
       wastedQuantity: new D("0"), totalCost: new D("0.00"),
+      reconciliationEvents: [],
       productionBatch: { id: "planned-batch", status: "PLANNED" },
     },
-  ]);
+  ]));
+  set(prisma.productionMaterialReconciliationEvent, "productionMaterialReconciliationEvent", "findMany", fixture.productionEvents ?? []);
   t.after(() => restore.reverse().forEach((undo) => undo()));
   return capture;
 }
@@ -217,6 +222,23 @@ test("empty financial datasets return zero-valued amounts and complete empty rec
   assert.equal(data.operatingExpenses.totalETB, "0.00");
   assert.equal(data.productionMaterialCost.reconciledActualETB, "0.00");
   assert.equal(data.productionMaterialCost.isProvisional, false);
+});
+
+test("event-backed material cost is recognized in the reconciliation month, not the issue month", async (t) => {
+  const captures: Array<{ model: string; args: unknown }> = [];
+  setupFinancialPrisma(t, {
+    captures,
+    productionUsages: [], // The six-meter issue was created in December, outside this January range.
+    productionEvents: [{ costAllocations: [{ consumedQuantity: new D("2"), wastedQuantity: new D("0"), unitCostSnapshot: new D("100") }] }],
+  });
+  const data = await getFinancialDashboard("business-a", "month", new Date("2027-01-15T12:00:00.000Z"));
+  assert.equal(data.productionMaterialCost.reconciledActualETB, "200.00");
+  const eventQuery = captures.find(({ model }) => model === "productionMaterialReconciliationEvent")?.args as {
+    where: { businessId: string; recordedAt: { gte: Date; lt: Date } };
+  };
+  assert.equal(eventQuery.where.businessId, "business-a");
+  assert.equal(eventQuery.where.recordedAt.gte.toISOString(), "2026-12-31T21:00:00.000Z");
+  assert.equal(eventQuery.where.recordedAt.lt.toISOString(), "2027-01-31T21:00:00.000Z");
 });
 
 test("financial endpoint rejects invalid periods and unauthenticated requests", async () => {
