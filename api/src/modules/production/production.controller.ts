@@ -14,6 +14,8 @@ const bad = [
   "Employee not found for this business",
   "Start date must be a valid date",
   "Invalid production status",
+  "Completed quantity can only be updated while a batch is IN_PROGRESS",
+  "Status or completed quantity is required",
   "Completed quantity cannot exceed planned quantity",
   "Completed quantity must equal planned quantity before completing this batch",
   "Material usage must be reconciled before completing production",
@@ -228,13 +230,15 @@ export async function status(req: Request, res: Response) {
     const b = business(req, res);
     if (!b) return;
     const x = req.body ?? {};
-    if (typeof x.status !== "string")
+    if (x.status !== undefined && typeof x.status !== "string")
       return res
         .status(400)
         .json({
           success: false,
           message: "A valid production status is required",
         });
+    if (x.status === undefined && x.completedQuantity === undefined)
+      return res.status(400).json({ success: false, message: "Status or completed quantity is required" });
     const data = await service.updateBatchStatus(
       b,
       typeof req.params.id === "string" ? req.params.id : "",

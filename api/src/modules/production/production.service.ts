@@ -404,7 +404,62 @@ export async function getMaterialSuggestions(businessId: string, batchId: string
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 const transitions:Record<string,string[]>={PLANNED:["IN_PROGRESS","CANCELLED"],IN_PROGRESS:["COMPLETED","CANCELLED"],COMPLETED:[],CANCELLED:[]};
-export async function updateBatchStatus(businessId:string,id:string,status:string,completedQuantity?:number,includeEmployeeDetails = false) { if(!Object.hasOwn(transitions,status)) throw new Error("Invalid production status"); return withSerializableRetry(async tx=>{ const initial=await tx.productionBatch.findFirst({where:{id,businessId},select:{orderId:true}}); if(!initial) return null; await tx.$queryRaw`SELECT "id" FROM "CustomerOrder" WHERE "id" = ${initial.orderId} AND "businessId" = ${businessId} FOR UPDATE`; await tx.$queryRaw`SELECT "id" FROM "ProductionBatch" WHERE "id" = ${id} AND "businessId" = ${businessId} FOR UPDATE`; const b=await tx.productionBatch.findFirst({where:{id,businessId},include:{materialUsages:true}}); if(!b) return null; if(!transitions[b.status]?.includes(status)) throw new Error(`Cannot change production status from ${b.status} to ${status}`); const completed=completedQuantity??b.completedQuantity; if(!Number.isInteger(completed)||completed<0||completed>b.plannedQuantity) throw new Error("Completed quantity cannot exceed planned quantity"); if(status==="COMPLETED"&&completed<b.plannedQuantity) throw new Error(`Completed quantity must equal planned quantity before completing this batch (${completed} of ${b.plannedQuantity})`); if(status==="CANCELLED"){ const order=await tx.customerOrder.findFirst({where:{id:b.orderId,businessId},select:{status:true}}); if(order?.status==="IN_PRODUCTION"){const active=await tx.productionBatch.count({where:{businessId,orderId:b.orderId,status:{not:"CANCELLED"}}}); if(active<=1) throw new Error("An IN_PRODUCTION order must retain at least one active production batch");}} if(status==="COMPLETED"&&b.materialUsages.some(u=>!u.issuedQuantity.equals(u.consumedQuantity.add(u.returnedQuantity).add(u.wastedQuantity)))) throw new Error("Material usage must be reconciled before completing production"); return tx.productionBatch.update({where:{id},data:{status:status as never,completedQuantity:completed,...(status==="IN_PROGRESS"&&!b.startDate?{startDate:new Date()}:{}),...(status==="COMPLETED"?{completedAt:new Date()}:{} )},include:batchInclude(includeEmployeeDetails)}); }); }
+export async function updateBatchStatus(
+  businessId: string,
+  id: string,
+  status?: string,
+  completedQuantity?: number,
+  includeEmployeeDetails = false,
+) {
+  if (status !== undefined && !Object.hasOwn(transitions, status)) throw new Error("Invalid production status");
+  if (status === undefined && completedQuantity === undefined) throw new Error("Status or completed quantity is required");
+
+  return withSerializableRetry(async (tx) => {
+    const initial = await tx.productionBatch.findFirst({ where: { id, businessId }, select: { orderId: true } });
+    if (!initial) return null;
+    await tx.$queryRaw`SELECT "id" FROM "CustomerOrder" WHERE "id" = ${initial.orderId} AND "businessId" = ${businessId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "ProductionBatch" WHERE "id" = ${id} AND "businessId" = ${businessId} FOR UPDATE`;
+    const batch = await tx.productionBatch.findFirst({ where: { id, businessId }, include: { materialUsages: true } });
+    if (!batch) return null;
+
+    if (status === undefined) {
+      if (batch.status !== "IN_PROGRESS") throw new Error("Completed quantity can only be updated while a batch is IN_PROGRESS");
+    } else if (!transitions[batch.status]?.includes(status)) {
+      throw new Error(`Cannot change production status from ${batch.status} to ${status}`);
+    }
+
+    const nextStatus = status ?? batch.status;
+    const completed = completedQuantity ?? batch.completedQuantity;
+    if (!Number.isInteger(completed) || completed < 0 || completed > batch.plannedQuantity) {
+      throw new Error("Completed quantity cannot exceed planned quantity");
+    }
+    if (nextStatus === "COMPLETED" && completed !== batch.plannedQuantity) {
+      throw new Error(`Completed quantity must equal planned quantity before completing this batch (${completed} of ${batch.plannedQuantity})`);
+    }
+    if (nextStatus === "CANCELLED") {
+      const order = await tx.customerOrder.findFirst({ where: { id: batch.orderId, businessId }, select: { status: true } });
+      if (order?.status === "IN_PRODUCTION") {
+        const active = await tx.productionBatch.count({ where: { businessId, orderId: batch.orderId, status: { not: "CANCELLED" } } });
+        if (active <= 1) throw new Error("An IN_PRODUCTION order must retain at least one active production batch");
+      }
+    }
+    if (nextStatus === "COMPLETED" && batch.materialUsages.some((usage) =>
+      !usage.issuedQuantity.equals(usage.consumedQuantity.add(usage.returnedQuantity).add(usage.wastedQuantity)))) {
+      throw new Error("Material usage must be reconciled before completing production");
+    }
+
+    return tx.productionBatch.update({
+      where: { id },
+      data: {
+        ...(status !== undefined ? { status: nextStatus as never } : {}),
+        completedQuantity: completed,
+        ...(status === "IN_PROGRESS" && !batch.startDate ? { startDate: new Date() } : {}),
+        ...(status === "COMPLETED" ? { completedAt: new Date() } : {}),
+      },
+      include: batchInclude(includeEmployeeDetails),
+    });
+  });
+}
 type IssueInput = { materialId: string; quantity: string; idempotencyKey: string; employeeId?: string; notes?: string };
 const issueInclude = { material: { include: { unit: true } }, costAllocations: { include: { materialCostLayer: true } } } as const;
 

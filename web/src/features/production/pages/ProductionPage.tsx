@@ -323,6 +323,8 @@ function BatchDialog({ id, onClose, initialTab = "Overview" }: { id: string; onC
   const suggestions = useProductionMaterialSuggestions(id, tab === "Materials");
   const cost = useProductionCost(id);
   const statusMutation = useUpdateProductionStatus();
+  const [progressStatus, setProgressStatus] = useState("");
+  const [progressQuantity, setProgressQuantity] = useState<string | null>(null);
   const issue = useIssueMaterial();
   const reconcile = useReconcileUsage();
   const reconcileEvent = useReconcileUsageEvent();
@@ -380,9 +382,16 @@ function BatchDialog({ id, onClose, initialTab = "Overview" }: { id: string; onC
   async function statusSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const status = String(form.get("status")) as ProductionStatus;
+    const selectedStatus = String(form.get("status") ?? "");
+    const completedQuantity = Number(form.get("completedQuantity"));
+    if (selectedStatus === "COMPLETED" && completedQuantity !== batch?.plannedQuantity) {
+      toast.error("Completed quantity must equal planned quantity before completing this batch.");
+      return;
+    }
     try {
-      await statusMutation.mutateAsync({ id, status, completedQuantity: Number(form.get("completedQuantity")) });
+      const updated = await statusMutation.mutateAsync({ id, ...(selectedStatus ? { status: selectedStatus as ProductionStatus } : {}), completedQuantity });
+      setProgressStatus("");
+      setProgressQuantity(String(updated.completedQuantity));
       toast.success("Production progress updated.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to update production status");
@@ -635,8 +644,11 @@ function BatchDialog({ id, onClose, initialTab = "Overview" }: { id: string; onC
                   <progress max={batch.plannedQuantity || 1} value={Math.min(batch.completedQuantity, batch.plannedQuantity)} />
                   <p>{batch.completedQuantity}<LocalizedText text=" of " />{batch.plannedQuantity}<LocalizedText text=" completed" /></p>
                   <form className="production-fields" onSubmit={(event) => void statusSubmit(event)}>
-                    <label><LocalizedText text="Next status" /><select name="status" required defaultValue=""><option value="" disabled><LocalizedText text="Select transition" /></option>{transitions[batch.status].map((status) => <option key={status} value={status}>{translateCurrent(status.replaceAll("_", " "))}</option>)}</select></label>
-                    <label><LocalizedText text="Completed quantity" /><input name="completedQuantity" type="number" min="0" max={batch.plannedQuantity} step="1" required defaultValue={batch.completedQuantity} /></label>
+                    <label><LocalizedText text="Next status" /><select name="status" value={progressStatus} required={batch.status !== "IN_PROGRESS"} onChange={(event) => setProgressStatus(event.target.value)}>
+                      <option value="" disabled={batch.status !== "IN_PROGRESS"}><LocalizedText text={batch.status === "IN_PROGRESS" ? "Keep current status" : "Select transition"} /></option>
+                      {transitions[batch.status].map((status) => <option key={status} value={status} disabled={status === "COMPLETED" && Number(progressQuantity ?? batch.completedQuantity) !== batch.plannedQuantity}>{translateCurrent(status.replaceAll("_", " "))}</option>)}
+                    </select></label>
+                    <label><LocalizedText text="Completed quantity" /><input name="completedQuantity" type="number" min="0" max={batch.plannedQuantity} step="1" required value={progressQuantity ?? String(batch.completedQuantity)} onChange={(event) => setProgressQuantity(event.target.value)} /></label>
                     <button disabled={statusMutation.isPending || transitions[batch.status].length === 0}>{translateCurrent(statusMutation.isPending ? "Saving…" : "Update progress")}</button>
                   </form>
                 </section>}

@@ -729,6 +729,51 @@ test("batch cannot be completed below planned quantity",async t=>{const tx={$que
 
 test("batch cannot report completed quantity above planned quantity",async t=>{const tx={$queryRaw:async()=>[],productionBatch:{findFirst:async()=>({id:"b",orderId:"o1",status:"IN_PROGRESS",plannedQuantity:5,completedQuantity:2,materialUsages:[]})}};t.after(txStub(tx));await assert.rejects(updateBatchStatus("biz","b","COMPLETED",6),/Completed quantity cannot exceed planned quantity/);});
 
+test("IN_PROGRESS batch can record partial completed quantity without changing status", async t => {
+ let saved: Record<string, unknown> | undefined;
+ const batch = { id: "b1", orderId: "o1", status: "IN_PROGRESS", plannedQuantity: 20, completedQuantity: 0, startDate: new Date("2026-12-01T00:00:00.000Z"), materialUsages: [] };
+ const tx = {
+  $queryRaw: async () => [],
+  productionBatch: {
+   findFirst: async (args?: { select?: unknown }) => args?.select ? { orderId: "o1" } : batch,
+   update: async (args: { data: Record<string, unknown> }) => { saved = args.data; return { ...batch, ...args.data }; },
+  },
+ };
+ t.after(txStub(tx));
+ const result = await updateBatchStatus("biz", "b1", undefined, 5) as { status: string; completedQuantity: number };
+ assert.equal(result.status, "IN_PROGRESS");
+ assert.equal(result.completedQuantity, 5);
+ assert.equal(saved?.completedQuantity, 5);
+ assert.equal(Object.hasOwn(saved ?? {}, "status"), false);
+});
+
+test("quantity-only progress updates are rejected before a batch enters IN_PROGRESS", async t => {
+ const batch = { id: "b1", orderId: "o1", status: "PLANNED", plannedQuantity: 20, completedQuantity: 0, materialUsages: [] };
+ const tx = {
+  $queryRaw: async () => [],
+  productionBatch: { findFirst: async (args?: { select?: unknown }) => args?.select ? { orderId: "o1" } : batch },
+ };
+ t.after(txStub(tx));
+ await assert.rejects(updateBatchStatus("biz", "b1", undefined, 5), /only be updated while a batch is IN_PROGRESS/);
+});
+
+test("IN_PROGRESS batch can transition to COMPLETED when quantity reaches the plan", async t => {
+ let saved: Record<string, unknown> | undefined;
+ const batch = { id: "b1", orderId: "o1", status: "IN_PROGRESS", plannedQuantity: 20, completedQuantity: 15, startDate: new Date("2026-12-01T00:00:00.000Z"), materialUsages: [] };
+ const tx = {
+  $queryRaw: async () => [],
+  productionBatch: {
+   findFirst: async (args?: { select?: unknown }) => args?.select ? { orderId: "o1" } : batch,
+   update: async (args: { data: Record<string, unknown> }) => { saved = args.data; return { ...batch, ...args.data }; },
+  },
+ };
+ t.after(txStub(tx));
+ const result = await updateBatchStatus("biz", "b1", "COMPLETED", 20) as { status: string; completedQuantity: number };
+ assert.equal(result.status, "COMPLETED");
+ assert.equal(result.completedQuantity, 20);
+ assert.equal(saved?.status, "COMPLETED");
+});
+
 test("batch cancellation cannot leave an IN_PRODUCTION order with no active batch",async t=>{const tx={$queryRaw:async()=>[],productionBatch:{findFirst:async()=>({id:"b",orderId:"o1",status:"IN_PROGRESS",plannedQuantity:5,completedQuantity:0,materialUsages:[]}),count:async()=>1},customerOrder:{findFirst:async()=>({status:"IN_PRODUCTION"})}};t.after(txStub(tx));await assert.rejects(updateBatchStatus("biz","b","CANCELLED"),/must retain at least one active production batch/);});
 
 test("batch cancellation is allowed when another active batch remains",async t=>{let changed=false;const tx={$queryRaw:async()=>[],productionBatch:{findFirst:async()=>({id:"b",orderId:"o1",status:"IN_PROGRESS",plannedQuantity:5,completedQuantity:0,materialUsages:[]}),count:async()=>2,update:async()=>{changed=true;return {status:"CANCELLED"}}},customerOrder:{findFirst:async()=>({status:"IN_PRODUCTION"})}};t.after(txStub(tx));await updateBatchStatus("biz","b","CANCELLED");assert.equal(changed,true);});
