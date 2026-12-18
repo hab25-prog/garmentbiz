@@ -773,6 +773,7 @@ Object.assign(amharic, {
   "Markup %": "የትርፍ መቶኛ",
   "Markup (": "ትርፍ (",
   "Markup percentage": "የትርፍ መቶኛ",
+  "Markup amount per unit": "በአንድ ክፍል ላይ የትርፍ መጠን",
   Material: "ጥሬ ዕቃ",
   "Material *": "ጥሬ ዕቃ *",
   "Material Name": "የጥሬ ዕቃ ስም",

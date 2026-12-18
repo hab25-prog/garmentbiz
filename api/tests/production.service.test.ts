@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "../src/database/prisma.js";
-import { createBatch, getMaterialSuggestions, getUsage, issueMaterial, ProductionIdempotencyConflictError, ProductionValidationError, reconcileUsage, recordReconciliationEvent, updateBatch, updateBatchStatus, saveCostSheet } from "../src/modules/production/production.service.js";
+import { createBatch, getCostSheet, getMaterialSuggestions, getUsage, issueMaterial, ProductionIdempotencyConflictError, ProductionValidationError, reconcileUsage, recordReconciliationEvent, updateBatch, updateBatchStatus, saveCostSheet } from "../src/modules/production/production.service.js";
 
 function stub(target: object, key: string, replacement: (...args: never[]) => unknown) { const original=Reflect.get(target,key); Reflect.set(target,key,replacement); return ()=>Reflect.set(target,key,original); }
 function txStub(tx: object) { return stub(prisma,"$transaction",(async (callback:(t:object)=>Promise<unknown>)=>callback(tx)) as never); }
@@ -779,3 +779,44 @@ test("batch cancellation cannot leave an IN_PRODUCTION order with no active batc
 test("batch cancellation is allowed when another active batch remains",async t=>{let changed=false;const tx={$queryRaw:async()=>[],productionBatch:{findFirst:async()=>({id:"b",orderId:"o1",status:"IN_PROGRESS",plannedQuantity:5,completedQuantity:0,materialUsages:[]}),count:async()=>2,update:async()=>{changed=true;return {status:"CANCELLED"}}},customerOrder:{findFirst:async()=>({status:"IN_PRODUCTION"})}};t.after(txStub(tx));await updateBatchStatus("biz","b","CANCELLED");assert.equal(changed,true);});
 
 test("cost sheet includes material, labor, other costs, break-even and markup",async t=>{let stored:Record<string,unknown>|undefined;const tx={productionBatch:{findFirst:async()=>({id:"b"})},productionMaterialUsage:{findMany:async()=>[{totalCost:dec("30.00")} ]},productionCostSheet:{upsert:async(a:{create:Record<string,unknown>})=>(stored=a.create,a.create)}};t.after(txStub(tx));await saveCostSheet("biz","b",{laborCost:"20.00",otherDirectCost:"10.00",costedQuantity:3,markupPercent:"20.00"});assert.equal(String(stored!.materialCost),"30");assert.equal(String(stored!.totalDirectCost),"60");assert.equal(String(stored!.breakEvenUnitPrice),"20");assert.equal(String(stored!.suggestedUnitPrice),"24");});
+
+test("saving a cost sheet returns the saved nonzero markup percentage and per-unit amount", async t => {
+  const tx = {
+    productionBatch: { findFirst: async () => ({ id: "b1" }) },
+    productionMaterialUsage: { findMany: async () => [{ totalCost: dec("4254.00") }] },
+    productionCostSheet: {
+      upsert: async ({ create }: { create: Record<string, unknown> }) => create,
+    },
+  };
+  t.after(txStub(tx));
+
+  const sheet = await saveCostSheet("biz", "b1", {
+    laborCost: "0",
+    otherDirectCost: "0",
+    costedQuantity: 20,
+    markupPercent: "5",
+  }) as { breakEvenUnitPrice: Prisma.Decimal; markupPercent: Prisma.Decimal; markupAmount: string; suggestedUnitPrice: Prisma.Decimal };
+
+  assert.equal(String(sheet.markupPercent), "5");
+  assert.equal(sheet.markupAmount, "10.635");
+  assert.equal(String(sheet.breakEvenUnitPrice), "212.7");
+  assert.equal(String(sheet.suggestedUnitPrice), "223.34");
+});
+
+test("retrieving a cost sheet preserves its saved markup percentage and derives its per-unit amount", async t => {
+  const sheet = {
+    id: "sheet-1",
+    businessId: "biz",
+    productionBatchId: "b1",
+    breakEvenUnitPrice: dec("212.70"),
+    markupPercent: dec("5.00"),
+    suggestedUnitPrice: dec("223.34"),
+  };
+  t.after(stub(prisma.productionCostSheet, "findFirst", (async () => sheet) as never));
+
+  const result = await getCostSheet("biz", "b1");
+
+  assert.equal(result?.markupPercent.toString(), "5");
+  assert.equal(result?.markupAmount, "10.635");
+  assert.equal(result?.suggestedUnitPrice.toString(), "223.34");
+});

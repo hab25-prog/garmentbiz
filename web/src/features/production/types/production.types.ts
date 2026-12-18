@@ -3,7 +3,7 @@ export interface ProductionBatch {
  id:string; businessId:string; orderId:string; orderItemId:string|null; employeeId:string|null; batchNo:string; status:ProductionStatus; plannedQuantity:number; completedQuantity:number; startDate:string|null; completedAt:string|null; notes:string|null; createdAt:string;
  order:{id:string;orderNo:string;status:string;customer:{name:string};items?:OrderItem[]};
  orderItem:{id:string;quantity:number;product:{id:string;name:string;sku:string|null}}|null;
- employee:{id:string;fullName:string}|null; materialUsages?:MaterialUsage[]; sizeAllocations?:ProductionBatchSizeAllocation[]; costSheet?:ProductionCostSheet|null;
+ employee:{id:string;fullName:string}|null; materialUsages?:MaterialUsage[]; sizeAllocations?:ProductionBatchSizeAllocation[]; costSheet?:(Omit<ProductionCostSheet,"markupAmount"> & {markupAmount?:string})|null;
 }
 export interface OrderItemSize {id:string;productSizeId:string;sizeLabelSnapshot:string;quantity:number}
 export interface OrderItem {id:string;productId:string;quantity:number;sizingMethod:"STANDARD"|"CUSTOM"|null;sizeQuantities?:OrderItemSize[];product:{id:string;name:string;sku:string|null}}
@@ -25,6 +25,6 @@ export interface ProductionMaterialSuggestions {
  complete:boolean;warnings:MaterialSuggestionWarning[];materials:ProductionMaterialSuggestion[];
 }
 export interface CostAllocation {id:string;allocatedQuantity:string;returnedQuantity:string;unitCostSnapshot:string}
-export interface ProductionCostSheet {id:string;materialCost:string;laborCost:string;otherDirectCost:string;totalDirectCost:string;costedQuantity:number;breakEvenUnitPrice:string;markupPercent:string;suggestedUnitPrice:string;notes:string|null;calculatedAt:string}
+export interface ProductionCostSheet {id:string;materialCost:string;laborCost:string;otherDirectCost:string;totalDirectCost:string;costedQuantity:number;breakEvenUnitPrice:string;markupPercent:string;markupAmount:string;suggestedUnitPrice:string;notes:string|null;calculatedAt:string}
 export interface CreateBatchInput {orderId:string;orderItemId?:string;plannedQuantity:number;sizeAllocations?:Array<{orderItemSizeId:string;quantity:number}>;employeeId?:string;notes?:string}
 export interface CostSheetInput {laborCost:string;otherDirectCost:string;costedQuantity:number;markupPercent:string;notes?:string}

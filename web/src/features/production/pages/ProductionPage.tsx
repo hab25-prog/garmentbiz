@@ -659,8 +659,8 @@ function BatchDialog({ id, onClose, initialTab = "Overview" }: { id: string; onC
                       : cost.isError ? <p role="alert">{translateCurrent(cost.error.message)}</p>
                         : cost.data && <div className="cost-grid">{[
                           ["Material cost", cost.data.materialCost], ["Labor cost", cost.data.laborCost], ["Other direct costs", cost.data.otherDirectCost], ["Total direct cost", cost.data.totalDirectCost],
-                          ["Costed quantity", String(cost.data.costedQuantity)], ["Break-even unit price", cost.data.breakEvenUnitPrice], ["Markup", `${cost.data.markupPercent}%`], ["Suggested unit price", cost.data.suggestedUnitPrice],
-                        ].map(([label, value]) => <p key={label}><span>{translateCurrent(label)}</span><strong>{label === "Costed quantity" ? value : money(value)}</strong></p>)}</div>}
+                          ["Costed quantity", String(cost.data.costedQuantity)], ["Break-even unit price", cost.data.breakEvenUnitPrice], ["Markup percentage", `${cost.data.markupPercent}%`], ["Markup amount per unit", cost.data.markupAmount], ["Suggested unit price", cost.data.suggestedUnitPrice],
+                        ].map(([label, value]) => <p key={label}><span>{translateCurrent(label)}</span><strong>{label === "Costed quantity" || label === "Markup percentage" ? value : money(value)}</strong></p>)}</div>}
                   <form className="production-fields" onSubmit={(event) => void saveCost(event)}>
                     <label><LocalizedText text="Labor cost (ETB)" /><input name="laborCost" type="number" min="0" step="0.01" defaultValue={cost.data?.laborCost ?? "0"} /></label>
                     <label><LocalizedText text="Other direct costs (ETB)" /><input name="otherDirectCost" type="number" min="0" step="0.01" defaultValue={cost.data?.otherDirectCost ?? "0"} /></label>
