@@ -282,3 +282,59 @@
   .expense-detail-error { align-items: flex-start; flex-direction: column; }
   .expense-audit-change { grid-template-columns: 1fr; gap: 4px; }
 }
+
+@media (max-width: 600px) {
+  .expense-dialog-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .expense-pagination {
+    width: 100%;
+    min-width: 0;
+    gap: 10px;
+  }
+
+  .expense-pagination > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+  }
+
+  .expense-pagination > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+
+  .expense-pagination button {
+    width: 100%;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px 6px;
+    font-size: 11px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .expense-pagination > div > span {
+    min-width: 0;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  .expense-view-details,
+  .expense-management-actions > button,
+  .expense-detail-error button,
+  .expense-detail-refresh {
+    min-width: 44px;
+    min-height: 44px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .expense-view-details {
+    padding: 8px 10px;
+  }
+}

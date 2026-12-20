@@ -176,3 +176,149 @@
   .size-template-form > .primary-button { justify-self: stretch; }
   .product-table-actions { min-width: 160px; }
 }
+
+@media (max-width: 700px) {
+  .bom-overlay {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+
+  .bom-dialog {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    padding: 12px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 12px;
+  }
+
+  .bom-heading {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    align-items: flex-start;
+    margin: -2px 0 14px;
+    padding: 4px 0 10px;
+    background: var(--surface);
+  }
+
+  .bom-heading > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .bom-heading > button {
+    flex: 0 0 auto;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .bom-list {
+    display: grid;
+    gap: 8px;
+    overflow: visible;
+    border: 0;
+  }
+
+  .bom-row {
+    box-sizing: border-box;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+  }
+
+  .bom-row-header {
+    display: none;
+  }
+
+  .bom-quantity {
+    min-height: 44px;
+  }
+
+  .bom-quantity input {
+    min-height: 44px;
+  }
+
+  .bom-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bom-actions button,
+  .bom-add-form button,
+  .size-manager-dialog button:not(.confirmation-actions button) {
+    min-width: 0;
+    min-height: 44px;
+    overflow-wrap: anywhere;
+  }
+
+  .bom-add-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bom-add-form h3 {
+    grid-column: auto;
+  }
+
+  .bom-add-form input,
+  .bom-add-form select {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .bom-add-form button {
+    justify-self: stretch;
+  }
+
+  .size-card-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .size-edit-fields,
+  .size-requirement-add,
+  .size-add-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .size-requirement-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .size-edit-fields input,
+  .size-requirement-add input,
+  .size-add-form input,
+  .size-requirement-add select,
+  .size-template-select select,
+  .size-quantity-field input {
+    box-sizing: border-box;
+    min-height: 44px;
+  }
+
+  .size-template-entries label {
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+
+  .size-add-form button,
+  .size-requirement-add button,
+  .size-template-form > .primary-button {
+    width: 100%;
+    justify-self: stretch;
+  }
+
+  .product-table-actions .product-secondary-button {
+    min-width: 44px;
+    min-height: 44px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

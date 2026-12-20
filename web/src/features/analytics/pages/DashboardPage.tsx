@@ -71,7 +71,7 @@ export default function DashboardPage({ role, onRecordExpense, onOpenReports }: 
     return <EmployeeDashboard data={employeeDashboard.data} isLoading={employeeDashboard.isLoading} error={employeeDashboard.error} onRetry={() => { void employeeDashboard.refetch(); }} />;
   }
 
-  return <main className="analytics-page">
+  return <main className="analytics-page dashboard-analytics">
     <header className="analytics-heading"><div><h1>{t("Dashboard")}</h1><p>{t("Workshop operations and recorded financial activity.")}</p></div><div className="analytics-heading-actions"><PeriodSelect period={period} onChange={setPeriod} /><button className="analytics-button" onClick={refresh} disabled={operational.isFetching || financial.isFetching} aria-label={t("Refresh dashboard")}><RefreshCw size={16} aria-hidden="true" /> {t("Refresh")}</button></div></header>
 
     {canOperational ? <>

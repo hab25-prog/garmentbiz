@@ -34,8 +34,9 @@ function formatMonthlySalary(value: string): string {
 
 export default function EmployeesTable({ employees, isLoading, canManage, canDeactivate, canReactivateEmployee, currentUserId, deactivatingEmployeeId, reactivatingEmployeeId, onInvite, onEdit, onDeactivate, onReactivate }: EmployeesTableProps) {
   return (
-    <div className="employee-table-container">
-      <table className="employee-table">
+    <>
+      <div className="employee-table-container">
+        <table className="employee-table">
         <thead>
           <tr>
             <th><LocalizedText text={"Employee"} /></th>
@@ -100,7 +101,63 @@ export default function EmployeesTable({ employees, isLoading, canManage, canDea
             </tr>
           ))}
         </tbody>
-      </table>
-    </div>
+        </table>
+      </div>
+
+      <div className="employee-mobile-list">
+        {isLoading ? (
+          <p className="employee-mobile-state" role="status"><LocalizedText text="Loading employees..." /></p>
+        ) : employees.length === 0 ? (
+          <div className="employee-mobile-state employee-mobile-empty">
+            <div className="employee-empty-icon"><Users size={21} /></div>
+            <strong><LocalizedText text="No employees found" /></strong>
+            <span><LocalizedText text="Try a different search or register an employee." /></span>
+          </div>
+        ) : employees.map((employee) => (
+          <article className="employee-mobile-card" key={employee.id}>
+            <header className="employee-mobile-card-heading">
+              <span className="employee-avatar" aria-hidden="true">{employee.fullName.trim().charAt(0).toUpperCase()}</span>
+              <div className="employee-mobile-identity">
+                <h3>{employee.fullName}</h3>
+                <span>{employee.employeeCode || translateCurrent("No employee code")}</span>
+              </div>
+              <span className={`employee-status ${employee.isActive ? "active" : "inactive"}`}>
+                <span />{translateCurrent(employee.isActive ? "Active" : "Inactive")}
+              </span>
+            </header>
+
+            <dl className="employee-mobile-details">
+              <div><dt><LocalizedText text="Position" /></dt><dd>{employee.jobTitle || "—"}</dd></div>
+              <div><dt><LocalizedText text="Phone" /></dt><dd>{employee.phone || "—"}</dd></div>
+              {canManage && <div><dt><LocalizedText text="Email address" /></dt><dd>{employee.email || "—"}</dd></div>}
+              <div><dt><LocalizedText text="Hire date" /></dt><dd>{formatHireDate(employee.hireDate)}</dd></div>
+              {canManage && <div><dt><LocalizedText text="Monthly salary " /><span className="employee-readonly-label"><LocalizedText text="READ ONLY" /></span></dt><dd className="employee-salary-readonly">{formatMonthlySalary(employee.monthlySalary ?? "")}</dd></div>}
+            </dl>
+
+            {(canManage || canDeactivate) && <div className="employee-mobile-actions">
+              {canManage && <button className="employee-invite-button" type="button" disabled={!employee.email || !employee.isActive || Boolean(employee.userId)} onClick={() => onInvite(employee)} title={!employee.email ? translateCurrent("Add an email address before inviting this employee.") : undefined}>
+                <Mail size={16} aria-hidden="true" /><LocalizedText text="Invite" />
+              </button>}
+              {canManage && <button className="employee-invite-button" type="button" onClick={() => onEdit(employee)}>
+                <Pencil size={16} aria-hidden="true" /><LocalizedText text="Edit" />
+              </button>}
+              {canDeactivate && employee.isActive && <button
+                className="employee-deactivate-button"
+                type="button"
+                disabled={deactivatingEmployeeId === employee.id || employee.userId === currentUserId}
+                onClick={() => onDeactivate(employee)}
+                title={employee.userId === currentUserId ? translateCurrent("You cannot deactivate your own employee profile") : undefined}
+              >{deactivatingEmployeeId === employee.id ? <LocalizedText text="Deactivating…" /> : <LocalizedText text="Deactivate" />}</button>}
+              {!employee.isActive && canReactivateEmployee(employee) && <button
+                className="employee-reactivate-button"
+                type="button"
+                disabled={reactivatingEmployeeId === employee.id}
+                onClick={() => onReactivate(employee)}
+              ><RotateCw size={16} aria-hidden="true" />{reactivatingEmployeeId === employee.id ? <LocalizedText text="Reactivating…" /> : <LocalizedText text="Reactivate" />}</button>}
+            </div>}
+          </article>
+        ))}
+      </div>
+    </>
   );
 }

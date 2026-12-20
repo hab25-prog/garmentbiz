@@ -16,8 +16,9 @@ export default function CustomersTable({
   onCreateOrder,
 }: CustomersTableProps) {
   return (
-    <div className="customer-table-container">
-      <table className="customer-table">
+    <>
+      <div className="customer-table-container">
+        <table className="customer-table">
         <thead>
           <tr>
             <th><LocalizedText text={"Customer"} /></th>
@@ -94,7 +95,51 @@ export default function CustomersTable({
             ))
           )}
         </tbody>
-      </table>
-    </div>
+        </table>
+      </div>
+
+      <div className="customer-mobile-list">
+        {isLoading ? (
+          <p className="customer-mobile-state" role="status"><LocalizedText text="Loading customers..." /></p>
+        ) : customers.length === 0 ? (
+          <div className="customer-mobile-state customer-mobile-empty">
+            <div className="customer-empty-icon"><Users size={21} /></div>
+            <strong><LocalizedText text="No customers found" /></strong>
+            <span><LocalizedText text="Try another search or add a customer to get started." /></span>
+          </div>
+        ) : customers.map((customer) => (
+          <article className="customer-mobile-card" key={customer.id}>
+            <header className="customer-mobile-card-heading">
+              <span className="customer-avatar" aria-hidden="true">
+                {customer.name.trim().charAt(0).toUpperCase()}
+              </span>
+              <h3>{customer.name}</h3>
+              <span className={`customer-status ${customer.isActive ? "active" : "inactive"}`}>
+                <span />{translateCurrent(customer.isActive ? "Active" : "Inactive")}
+              </span>
+            </header>
+            <dl className="customer-mobile-details">
+              <div><dt><LocalizedText text="Customer code" /></dt><dd>{customer.customerCode}</dd></div>
+              <div><dt><LocalizedText text="Phone" /></dt><dd>{customer.phone || "—"}</dd></div>
+              {customer.email && <div><dt><LocalizedText text="Email" /></dt><dd>{customer.email}</dd></div>}
+              {customer.address && <div><dt><LocalizedText text="Address" /></dt><dd>{customer.address}</dd></div>}
+            </dl>
+            <div className="customer-mobile-actions">
+              <button className="customer-receivables-button" type="button" onClick={() => onViewReceivables(customer)}>
+                <LocalizedText text="View receivables" />
+              </button>
+              {customer.isActive ? (
+                <button className="customer-create-order-button" type="button" onClick={() => onCreateOrder(customer)}>
+                  <ShoppingCart size={16} aria-hidden="true" />
+                  <LocalizedText text="Create order" />
+                </button>
+              ) : (
+                <span className="customer-muted customer-mobile-order-note"><LocalizedText text="Active customers only" /></span>
+              )}
+            </div>
+          </article>
+        ))}
+      </div>
+    </>
   );
 }

@@ -83,3 +83,121 @@
   .employee-invitation-panel .employee-form-actions { grid-column: auto; }
   .employees-heading h1 { font-size: 22px; }
 }
+
+.employee-mobile-list {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .employee-table-container {
+    display: none;
+  }
+
+  .employee-mobile-list {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .employee-mobile-card,
+  .employee-mobile-state {
+    min-width: 0;
+    margin: 0;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface);
+  }
+
+  .employee-mobile-card-heading {
+    display: grid;
+    grid-template-columns: 33px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px 9px;
+    min-width: 0;
+  }
+
+  .employee-mobile-identity {
+    min-width: 0;
+  }
+
+  .employee-mobile-identity h3 {
+    margin: 0;
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .employee-mobile-identity > span {
+    display: block;
+    margin-top: 3px;
+    color: var(--muted);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .employee-mobile-card-heading > .employee-status {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .employee-mobile-details {
+    display: grid;
+    gap: 9px;
+    margin: 14px 0 0;
+  }
+
+  .employee-mobile-details > div {
+    display: grid;
+    grid-template-columns: minmax(90px, .4fr) minmax(0, 1fr);
+    gap: 10px;
+    min-width: 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+
+  .employee-mobile-details dt {
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .employee-mobile-details dd {
+    min-width: 0;
+    margin: 0;
+    color: var(--text);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .employee-mobile-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  .employee-mobile-actions > button {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 9px 12px;
+    font-size: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .employee-mobile-empty {
+    display: grid;
+    justify-items: center;
+    gap: 5px;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .employee-mobile-empty strong {
+    color: var(--text);
+  }
+}

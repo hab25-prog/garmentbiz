@@ -142,6 +142,7 @@ export default function ProductionPage({
         : query.isError ? <p role="alert">{translateCurrent(query.error.message)}</p>
           : filtered.length === 0 ? <p><LocalizedText text="No production batches found." /></p>
             : (
+              <>
               <div className="production-table-wrap">
                 <table>
                   <thead><tr><th><LocalizedText text="Batch" /></th><th><LocalizedText text="Order" /></th><th><LocalizedText text="Product" /></th><th><LocalizedText text="Planned" /></th><th><LocalizedText text="Completed" /></th><th><LocalizedText text="Status" /></th><th><LocalizedText text="Start date" /></th><th /></tr></thead>
@@ -156,6 +157,30 @@ export default function ProductionPage({
                   ))}</tbody>
                 </table>
               </div>
+              <div className="production-mobile-list">
+                {filtered.map((batch) => (
+                  <article className="production-mobile-card" key={batch.id}>
+                    <header className="production-mobile-card-heading">
+                      <h2>{batch.batchNo}</h2>
+                      <span className={`production-badge status-${batch.status.toLowerCase()}`}>{translateCurrent(batch.status.replaceAll("_", " "))}</span>
+                    </header>
+                    <p className="production-mobile-order"><LocalizedText text="Order" />: {batch.order.orderNo}</p>
+                    <p className="production-mobile-product">{batch.orderItem?.product.name ?? "—"}</p>
+                    <div className="production-mobile-progress-label">
+                      <span><LocalizedText text="Completed" /></span>
+                      <strong>{batch.completedQuantity} / {batch.plannedQuantity}</strong>
+                    </div>
+                    <progress aria-label={translateCurrent("Production progress")} max={batch.plannedQuantity || 1} value={Math.min(batch.completedQuantity, batch.plannedQuantity)} />
+                    <dl className="production-mobile-details">
+                      <div><dt><LocalizedText text="Planned" /></dt><dd>{batch.plannedQuantity}</dd></div>
+                      <div><dt><LocalizedText text="Start date" /></dt><dd>{batch.startDate ? formatAppDate(batch.startDate, { dateStyle: "medium" }) : "—"}</dd></div>
+                      <div><dt><LocalizedText text="Employee" /></dt><dd>{batch.employee?.fullName ?? translateCurrent("Unassigned")}</dd></div>
+                    </dl>
+                    <button className="production-mobile-open" type="button" onClick={() => setSelected(batch.id)}><LocalizedText text="Open" /></button>
+                  </article>
+                ))}
+              </div>
+              </>
             )}
 
       {selected && <BatchDialog id={selected} onClose={() => setSelected(null)} initialTab={initialDetailTab} />}
@@ -280,6 +305,7 @@ function CreateBatchForm({
           <section className="production-size-allocation" aria-labelledby="allocation-title">
             <h3 id="allocation-title"><LocalizedText text="Standard sizes for this order item" /></h3>
             {sizeAvailability.length === 0 ? <p role="alert"><LocalizedText text="This order item has no saved size quantities." /></p> : (
+              <>
               <div className="production-size-table-wrap">
                 <table className="production-size-table">
                   <thead><tr><th><LocalizedText text="Size" /></th><th><LocalizedText text="Ordered quantity" /></th><th><LocalizedText text="Allocated to other batches" /></th><th><LocalizedText text="Remaining allocatable" /></th><th><LocalizedText text="Batch allocation" /></th></tr></thead>
@@ -291,6 +317,20 @@ function CreateBatchForm({
                   ))}</tbody>
                 </table>
               </div>
+              <div className="production-size-mobile-list">
+                {sizeAvailability.map((size) => (
+                  <article className="production-size-mobile-card" key={size.id}>
+                    <h4>{size.sizeLabelSnapshot}</h4>
+                    <dl>
+                      <div><dt><LocalizedText text="Ordered quantity" /></dt><dd>{size.quantity}</dd></div>
+                      <div><dt><LocalizedText text="Allocated to other batches" /></dt><dd>{size.allocatedQuantity}</dd></div>
+                      <div><dt><LocalizedText text="Remaining allocatable" /></dt><dd>{size.remainingQuantity}</dd></div>
+                    </dl>
+                    <label><LocalizedText text="Batch allocation" /><input aria-label={`${translateCurrent("Batch allocation")} ${size.sizeLabelSnapshot}`} type="number" min="1" max={size.remainingQuantity} step="1" disabled={size.remainingQuantity === 0 || create.isPending} value={sizeDrafts[size.id] ?? ""} onChange={(event) => { setSizeTouched(true); setFormError(""); setSizeDrafts((drafts) => ({ ...drafts, [size.id]: event.target.value })); }} /></label>
+                  </article>
+                ))}
+              </div>
+              </>
             )}
             <p className="production-inline-note"><LocalizedText text="Batch quantity is calculated from the size quantities below." /></p>
             <p className="production-quantity-preview"><span><LocalizedText text="Draft planned quantity" /></span><strong>{plannedPreview}</strong></p>
