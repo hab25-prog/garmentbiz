@@ -648,7 +648,24 @@
   .topbar {
     height: 64px;
     padding: 0 10px;
-    gap: 8px;
+    gap: 6px;
+  }
+
+  .sidebar:not(.collapsed) {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .nav-item {
+    height: auto;
+    min-height: 44px;
+  }
+
+  .icon-button {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
   }
 
   .breadcrumb {
@@ -658,7 +675,20 @@
   }
 
   .topbar-actions {
+    flex: 0 0 auto;
+    gap: 2px;
+  }
+
+  .user-profile {
+    min-width: 0;
     gap: 5px;
+    padding-left: 6px;
+  }
+
+  .user-profile .text-button {
+    min-height: 44px;
+    padding: 0 4px;
+    white-space: nowrap;
   }
 
   .user-info,
