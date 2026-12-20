@@ -781,3 +781,19 @@
     padding-left: 6px;
   }
 }
+
+.route-loading {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 132px;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.route-loading-full-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+}

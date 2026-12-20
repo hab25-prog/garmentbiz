@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -24,31 +24,33 @@ import {
   ChevronDown,
 } from "lucide-react";
 import "./App.css";
-import MaterialsPage from "./features/materials/pages/MaterialsPage";
-import SuppliersPage from "./features/suppliers/pages/SuppliersPage";
-import PurchasesPage from "./features/purchases/pages/PurchasesPage";
-import CustomersPage from "./features/customers/pages/CustomersPage";
-import EmployeesPage from "./features/employees/pages/EmployeesPage";
-import AcceptInvitationPage from "./features/employees/pages/AcceptInvitationPage";
-import ProductsPage from "./features/products/pages/ProductsPage";
 import ProtectedRoute from "./features/auth/components/ProtectedRoute";
 import { useAuth } from "./features/auth/context/AuthProvider";
-import LoginPage from "./features/auth/pages/LoginPage";
-import RegisterPage from "./features/auth/pages/RegisterPage";
-import VerifyEmailPage from "./features/auth/pages/VerifyEmailPage";
 import Loader from "./features/auth/components/Loader";
-import OrdersPage from "./features/orders/pages/OrdersPage";
-import ProductionPage from "./features/production/pages/ProductionPage";
-import InventoryPage from "./features/inventory/pages/InventoryPage";
-import BillingWorkspacePage from "./features/invoices/pages/BillingWorkspacePage";
-import ExpensesPage from "./features/expenses/pages/ExpensesPage";
-import SettingsPage from "./features/settings/SettingsPage";
-import DashboardPage from "./features/analytics/pages/DashboardPage";
-import ReportsPage from "./features/analytics/pages/ReportsPage";
-import InvoicePrintPage from "./features/invoices/pages/InvoicePrintPage";
 import { useLanguage, LocalizedText } from "./app/providers/LanguageProvider";
 import garmentbizIcon from "./assets/garmentbiz-icon.svg";
 import { useTheme } from "./app/providers/ThemeProvider";
+
+const MaterialsPage = lazy(() => import("./features/materials/pages/MaterialsPage"));
+const SuppliersPage = lazy(() => import("./features/suppliers/pages/SuppliersPage"));
+const PurchasesPage = lazy(() => import("./features/purchases/pages/PurchasesPage"));
+const CustomersPage = lazy(() => import("./features/customers/pages/CustomersPage"));
+const EmployeesPage = lazy(() => import("./features/employees/pages/EmployeesPage"));
+const AcceptInvitationPage = lazy(() => import("./features/employees/pages/AcceptInvitationPage"));
+const ProductsPage = lazy(() => import("./features/products/pages/ProductsPage"));
+const LoginPage = lazy(() => import("./features/auth/pages/LoginPage"));
+const RegisterPage = lazy(() => import("./features/auth/pages/RegisterPage"));
+const VerifyEmailPage = lazy(() => import("./features/auth/pages/VerifyEmailPage"));
+const OrdersPage = lazy(() => import("./features/orders/pages/OrdersPage"));
+const ProductionPage = lazy(() => import("./features/production/pages/ProductionPage"));
+const InventoryPage = lazy(() => import("./features/inventory/pages/InventoryPage"));
+const BillingWorkspacePage = lazy(() => import("./features/invoices/pages/BillingWorkspacePage"));
+const ExpensesPage = lazy(() => import("./features/expenses/pages/ExpensesPage"));
+const SettingsPage = lazy(() => import("./features/settings/SettingsPage"));
+const DashboardPage = lazy(() => import("./features/analytics/pages/DashboardPage"));
+const ReportsPage = lazy(() => import("./features/analytics/pages/ReportsPage"));
+const InvoicePrintPage = lazy(() => import("./features/invoices/pages/InvoicePrintPage"));
+
 const navigation = [
   { title: "MAIN MENU" },
   { name: "Dashboard", icon: LayoutDashboard },
@@ -75,6 +77,16 @@ const navigation = [
   { name: "Reports", icon: BarChart3 },
   { name: "Settings", icon: Settings },
 ];
+
+function RouteLoadingFallback({ fullPage = false }: { fullPage?: boolean }) {
+  const { t } = useLanguage();
+  return (
+    <div className={`route-loading${fullPage ? " route-loading-full-page" : ""}`} role="status" aria-live="polite">
+      <div className="auth-loader" aria-hidden="true"><span /><span /><span /></div>
+      <span>{t("Loading")}</span>
+    </div>
+  );
+}
 
 function AppShell() {
   const { user, membership, logout } = useAuth();
@@ -230,65 +242,67 @@ function AppShell() {
         </header>
 
         <section className="page-content">
-          {activePage === "Dashboard" ? (
-            <DashboardPage role={membership?.role ?? ""} onRecordExpense={openDashboardExpenseForm} onOpenReports={() => navigateToPage("Reports")} />
-          ) : activePage === "Customers" ? (
-            <CustomersPage onCreateOrder={(customer) => openOrderCreation(customer.id)} />
-          ) : activePage === "Employees" ? (
-            <EmployeesPage />
-          ) : activePage === "Products" ? (
-            <ProductsPage />
-          ) : activePage === "Materials" ? (
-            <MaterialsPage />
-          ) : activePage === "Inventory" ? (
-            <InventoryPage />
-          ) : activePage === "Low Stock" ? (
-            <InventoryPage initialTab="Low Stock" />
-          ) : activePage === "Stock Movements" ? (
-            <InventoryPage initialTab="History" />
-          ) : activePage === "Suppliers" ? (
-            <SuppliersPage />
-          ) : activePage === "Purchases" ? (
-            <PurchasesPage />
-          ) : activePage === "Orders" ? (
-            <OrdersPage
-              createForCustomerRequest={orderCreateRequest}
-              onCreateForCustomerRequestHandled={() => setOrderCreateRequest(null)}
-              onCreateProduction={(orderId) => openProductionForOrder(orderId)}
-            />
-          ) : activePage === "Production Batches" ? (
-            <ProductionPage
-              onCreateOrder={canManageOrders ? () => openOrderCreation() : undefined}
-              createForOrderRequest={productionCreateRequest}
-              onCreateForOrderRequestHandled={() => setProductionCreateRequest(null)}
-            />
-          ) : activePage === "Material Usage" ? (
-            <ProductionPage initialDetailTab="Materials" />
-          ) : activePage === "Production Costing" ? (
-            <ProductionPage initialDetailTab="Costing" />
-          ) : activePage === "Expenses" ? (
-            <ExpensesPage
-              openCreateFormRequest={openExpenseFormRequest}
-              onCreateFormRequestHandled={() => setOpenExpenseFormRequest(false)}
-            />
-          ) : activePage === "Salaries" ? (
-            <ExpensesPage initialCategory="SALARY" />
-          ) : activePage === "Invoices" || activePage === "Payments" ? (
-            <BillingWorkspacePage workspace={activePage} onNavigate={navigateToPage} />
-          ) : activePage === "Settings" ? (
-            <SettingsPage />
-          ) : activePage === "Reports" ? (
-            <ReportsPage role={membership?.role ?? ""} />
-          ) : (
-            <div className="page-placeholder">
-              <div className="page-icon">
-                <Package size={28} />
+          <Suspense fallback={<RouteLoadingFallback />}>
+            {activePage === "Dashboard" ? (
+              <DashboardPage role={membership?.role ?? ""} onRecordExpense={openDashboardExpenseForm} onOpenReports={() => navigateToPage("Reports")} />
+            ) : activePage === "Customers" ? (
+              <CustomersPage onCreateOrder={(customer) => openOrderCreation(customer.id)} />
+            ) : activePage === "Employees" ? (
+              <EmployeesPage />
+            ) : activePage === "Products" ? (
+              <ProductsPage />
+            ) : activePage === "Materials" ? (
+              <MaterialsPage />
+            ) : activePage === "Inventory" ? (
+              <InventoryPage />
+            ) : activePage === "Low Stock" ? (
+              <InventoryPage initialTab="Low Stock" />
+            ) : activePage === "Stock Movements" ? (
+              <InventoryPage initialTab="History" />
+            ) : activePage === "Suppliers" ? (
+              <SuppliersPage />
+            ) : activePage === "Purchases" ? (
+              <PurchasesPage />
+            ) : activePage === "Orders" ? (
+              <OrdersPage
+                createForCustomerRequest={orderCreateRequest}
+                onCreateForCustomerRequestHandled={() => setOrderCreateRequest(null)}
+                onCreateProduction={(orderId) => openProductionForOrder(orderId)}
+              />
+            ) : activePage === "Production Batches" ? (
+              <ProductionPage
+                onCreateOrder={canManageOrders ? () => openOrderCreation() : undefined}
+                createForOrderRequest={productionCreateRequest}
+                onCreateForOrderRequestHandled={() => setProductionCreateRequest(null)}
+              />
+            ) : activePage === "Material Usage" ? (
+              <ProductionPage initialDetailTab="Materials" />
+            ) : activePage === "Production Costing" ? (
+              <ProductionPage initialDetailTab="Costing" />
+            ) : activePage === "Expenses" ? (
+              <ExpensesPage
+                openCreateFormRequest={openExpenseFormRequest}
+                onCreateFormRequestHandled={() => setOpenExpenseFormRequest(false)}
+              />
+            ) : activePage === "Salaries" ? (
+              <ExpensesPage initialCategory="SALARY" />
+            ) : activePage === "Invoices" || activePage === "Payments" ? (
+              <BillingWorkspacePage workspace={activePage} onNavigate={navigateToPage} />
+            ) : activePage === "Settings" ? (
+              <SettingsPage />
+            ) : activePage === "Reports" ? (
+              <ReportsPage role={membership?.role ?? ""} />
+            ) : (
+              <div className="page-placeholder">
+                <div className="page-icon">
+                  <Package size={28} />
+                </div>
+                <h2>{t(activePage)}</h2>
+                <p>{t("This section will be connected to the GarmentBiz database.")}</p>
+                <span>{t("Module under development")}</span>
               </div>
-              <h2>{t(activePage)}</h2>
-              <p>{t("This section will be connected to the GarmentBiz database.")}</p>
-              <span>{t("Module under development")}</span>
-            </div>
-          )}
+            )}
+          </Suspense>
         </section>
       </main>
     </div>
@@ -324,11 +338,11 @@ function HomeRoute() {
 function App() {
   return (
     <Routes>
-      <Route path="/login" element={<AuthRoute mode="login" />} />
-      <Route path="/register" element={<AuthRoute mode="register" />} />
-      <Route path="/verify-email" element={<VerifyEmailPage />} />
-      <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
-      <Route path="/app/invoices/:invoiceId" element={<ProtectedRoute><InvoicePrintPage /></ProtectedRoute>} />
+      <Route path="/login" element={<Suspense fallback={<RouteLoadingFallback fullPage />}><AuthRoute mode="login" /></Suspense>} />
+      <Route path="/register" element={<Suspense fallback={<RouteLoadingFallback fullPage />}><AuthRoute mode="register" /></Suspense>} />
+      <Route path="/verify-email" element={<Suspense fallback={<RouteLoadingFallback fullPage />}><VerifyEmailPage /></Suspense>} />
+      <Route path="/accept-invitation" element={<Suspense fallback={<RouteLoadingFallback fullPage />}><AcceptInvitationPage /></Suspense>} />
+      <Route path="/app/invoices/:invoiceId" element={<Suspense fallback={<RouteLoadingFallback fullPage />}><ProtectedRoute><InvoicePrintPage /></ProtectedRoute></Suspense>} />
       <Route
         path="/app/*"
         element={
